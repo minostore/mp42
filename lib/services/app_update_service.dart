@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'api_functions.dart';
@@ -15,6 +17,8 @@ class AppUpdateInfo {
   final bool mandatory;
   final int apkSize;
   final String imageUrl;
+  /// رابط تنزيل مباشر (من GitHub Releases). لو فاضي يُطلب الرابط من دالة المنصة.
+  final String directUrl;
 
   const AppUpdateInfo({
     required this.id,
@@ -25,6 +29,7 @@ class AppUpdateInfo {
     required this.mandatory,
     required this.apkSize,
     this.imageUrl = '',
+    this.directUrl = '',
   });
 }
 
@@ -34,6 +39,62 @@ class AppUpdateService {
 
   /// يرجّع التحديث المتاح (أو null). إذا فاتك تحديث إجباري وسيط يُعامل التحديث كإجباري.
   Future<AppUpdateInfo?> check() async {
+    final fs = await _checkFirestore();
+    if (fs != null) return fs;
+    return _checkGithub();
+  }
+
+  static const _ghLatest = 'https://api.github.com/repos/minostore/mp42/releases/latest';
+
+  /// فحص آخر Release على GitHub: الـ workflow ينشر tag بصيغة build-N وبناء رقم الـ build = 100 + N.
+  /// يعمل تلقائيًا مع كل push على main بدون أي خطوة يدوية في لوحة التحكم.
+  Future<AppUpdateInfo?> _checkGithub() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      var current = int.tryParse(info.buildNumber) ?? 0;
+      if (current >= 1000 && current ~/ 1000 <= 4) current = current % 1000;
+      final res = await http
+          .get(Uri.parse(_ghLatest), headers: {'Accept': 'application/vnd.github+json'})
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) return null;
+      final j = jsonDecode(res.body) as Map<String, dynamic>;
+      final tag = (j['tag_name'] ?? '').toString();
+      final m = RegExp(r'^build-(\d+)$').firstMatch(tag);
+      if (m == null) return null;
+      final n = int.parse(m.group(1)!);
+      final code = 100 + n;
+      if (code <= current) return null;
+      final assets = (j['assets'] as List? ?? const []).whereType<Map>().toList();
+      Map? pick;
+      for (final abi in [...await _abis(), 'universal']) {
+        for (final a in assets) {
+          if ((a['name'] ?? '').toString() == 'app-$abi-release.apk') {
+            pick = a;
+            break;
+          }
+        }
+        if (pick != null) break;
+      }
+      if (pick == null) return null;
+      final url = (pick['browser_download_url'] ?? '').toString();
+      if (url.isEmpty) return null;
+      return AppUpdateInfo(
+        id: 'gh-$tag',
+        versionName: '1.1.$n',
+        versionCode: code,
+        title: 'تحديث جديد',
+        description: 'نسخة جديدة من التطبيق جاهزة. اضغط تحديث لتنزيلها وتثبيتها.',
+        mandatory: false,
+        apkSize: (pick['size'] as num?)?.toInt() ?? 0,
+        directUrl: url,
+      );
+    } catch (e) {
+      debugPrint('AppUpdateService._checkGithub failed: $e');
+      return null;
+    }
+  }
+
+  Future<AppUpdateInfo?> _checkFirestore() async {
     try {
       final info = await PackageInfo.fromPlatform();
       var current = int.tryParse(info.buildNumber) ?? 0;
