@@ -45,7 +45,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
   Future<void> _start() async {
     setState(() { _busy = true; _progress = 0; _error = null; });
     try {
-      final url = await AppUpdateService.instance.downloadUrl(widget.update.id);
+      final url = (widget.update.directUrl.isNotEmpty ? widget.update.directUrl : await AppUpdateService.instance.downloadUrl(widget.update.id));
       _sub?.cancel();
       _sub = OtaUpdate()
           .execute(url, destinationFilename: 'fahmt_${widget.update.versionName}.apk')
@@ -78,7 +78,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
     } catch (_) {
       // بديل: فتح رابط التنزيل في المتصفح
       try {
-        final url = await AppUpdateService.instance.downloadUrl(widget.update.id);
+        final url = (widget.update.directUrl.isNotEmpty ? widget.update.directUrl : await AppUpdateService.instance.downloadUrl(widget.update.id));
         await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
         if (mounted) setState(() => _busy = false);
       } catch (_) {
