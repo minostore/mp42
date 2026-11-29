@@ -43,53 +43,21 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
     super.dispose();
   }
 
+  /// التنزيل يتم خارج التطبيق (المتصفح/مدير التنزيلات) بدل إضافة ota_update التي تسببت في توقف التطبيق عند تسليم التثبيت.
   Future<void> _start() async {
     setState(() { _busy = true; _installing = false; _progress = 0; _error = null; });
     try {
-      final url = (widget.update.directUrl.isNotEmpty ? widget.update.directUrl : await AppUpdateService.instance.downloadUrl(widget.update.id));
-      _sub?.cancel();
-      _sub = OtaUpdate()
-          .execute(url, destinationFilename: 'fahmt_${widget.update.versionName}.apk')
-          .listen((e) {
-        if (!mounted) return;
-        switch (e.status) {
-          case OtaStatus.DOWNLOADING:
-            setState(() => _progress = int.tryParse(e.value ?? '0') ?? 0);
-            break;
-          case OtaStatus.INSTALLING:
-            setState(() { _progress = 100; _busy = false; _installing = true; _error = null; });
-            break;
-          case OtaStatus.ALREADY_RUNNING_ERROR:
-            break;
-          case OtaStatus.PERMISSION_NOT_GRANTED_ERROR:
-            setState(() { _busy = false; _error = 'اسمح للتطبيق بتثبيت التطبيقات من الإعدادات ثم أعد المحاولة.'; });
-            break;
-          default:
-            if (e.status.toString().contains('ERROR')) {
-              final st = e.status.toString();
-              final extra = (e.value ?? '').toString().trim();
-              final why = st.contains('DOWNLOAD')
-                  ? 'فشل تنزيل التحديث. تأكد من الإنترنت ثم أعد المحاولة.'
-                  : st.contains('CHECKSUM')
-                      ? 'الملف الذي تم تنزيله تالف. أعد المحاولة.'
-                      : st.contains('INSTALLATION')
-                          ? 'فشل تثبيت التحديث. لو استمر الخطأ احذف النسخة القديمة وثبّت الجديدة مرة واحدة.'
-                          : 'تعذر تحديث التطبيق. أعد المحاولة.';
-              setState(() { _busy = false; _installing = false; _error = extra.isEmpty ? why : '$why ($extra)'; });
-            }
-        }
-      }, onError: (_) {
-        if (mounted) setState(() { _busy = false; _error = 'تعذر تنزيل التحديث، حاول مرة أخرى.'; });
+      final u = widget.update;
+      final url = u.directUrl.isNotEmpty ? u.directUrl : await AppUpdateService.instance.downloadUrl(u.id);
+      final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _installing = ok;
+        _error = ok ? null : 'تعذر فتح رابط التنزيل. أعد المحاولة.';
       });
     } catch (_) {
-      // بديل: فتح رابط التنزيل في المتصفح
-      try {
-        final url = (widget.update.directUrl.isNotEmpty ? widget.update.directUrl : await AppUpdateService.instance.downloadUrl(widget.update.id));
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-        if (mounted) setState(() => _busy = false);
-      } catch (_) {
-        if (mounted) setState(() { _busy = false; _error = 'تعذر الحصول على رابط التحديث. تأكد من الإنترنت.'; });
-      }
+      if (mounted) setState(() { _busy = false; _installing = false; _error = 'تعذر الحصول على رابط التحديث. تأكد من الإنترنت ثم أعد المحاولة.'; });
     }
   }
 
@@ -97,7 +65,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
 
   /// نص الحالة: النسبة + الميجابايت المنزّلة من الإجمالي، وحالة التثبيت.
   String _statusText(AppUpdateInfo u) {
-    if (_installing) return 'اكتمل التنزيل. اضغط «تثبيت» في نافذة النظام لإكمال التحديث.';
+    if (_installing) return 'بدأ التنزيل في المتصفح. بعد انتهائه افتح الملف من إشعارات التنزيل واضغط «تثبيت».';
     if (_progress <= 0) return 'جارٍ الاتصال وبدء التنزيل...';
     final total = u.apkSize;
     if (total > 0) {
@@ -203,7 +171,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(99),
                         child: LinearProgressIndicator(
-                          value: _installing ? 1.0 : (_progress > 0 ? _progress / 100 : null),
+                          value: _installing ? 0.0 : (_progress > 0 ? _progress / 100 : null),
                           minHeight: 10,
                           backgroundColor: Colors.white24,
                           valueColor: const AlwaysStoppedAnimation(_C.primary),
@@ -219,7 +187,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
                       child: ElevatedButton.icon(
                         onPressed: _busy ? null : _start,
                         icon: const Icon(Icons.system_update_rounded),
-                        label: Text(_error != null ? 'إعادة المحاولة' : (_installing ? 'إعادة فتح نافذة التثبيت' : 'تحديث الآن'),
+                        label: Text(_error != null ? 'إعادة المحاولة' : (_installing ? 'فتح رابط التنزيل مرة أخرى' : 'تحديث الآن'),
                             style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: _C.primary,
