@@ -128,6 +128,15 @@ jobs:
           done
           exit 1
 
+      - name: Build release AAB for Google Play (does not block the APK release)
+        continue-on-error: true
+        run: |
+          flutter build appbundle --release --no-shrink \
+            --obfuscate --split-debug-info=build/symbols-aab \
+            --build-number "$(( 100 + ${{ github.run_number }} ))" \
+            --build-name "1.1.${{ github.run_number }}"
+          cp build/app/outputs/bundle/release/app-release.aab build/app-release.aab
+
       - name: Verify APK
         run: |
           ls -lh build/app/outputs/flutter-apk/
@@ -152,3 +161,4 @@ jobs:
           files: |
             build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
             build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+            build/app-release.aab
