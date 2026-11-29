@@ -81,6 +81,18 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
   static const _boardColors = <Color>[Colors.black, Color(0xFFEF4444), Color(0xFF29B6F6), Color(0xFF22C55E), Color(0xFFFF7043)];
 
   RtcEngine? _engine;
+
+  /// createAgoraRtcEngine() يرجّع محركًا واحدًا مشتركًا. لو دخلت غرفة جديدة والمحرك القديم لسه بيتحرر
+  /// (leave/release بدون انتظار) يحصل -17 أو يتحرر المحرك الجديد وتظهر حلقة دخول/خروج/دخول.
+  /// فنخلي التحرير متسلسلًا وننتظره قبل أي إنشاء/دخول جديد.
+  static Future<void> _pendingRelease = Future<void>.value();
+
+  static Future<void> _releaseEngine(RtcEngine engine, bool sharing) async {
+    try { if (sharing) await engine.stopScreenCapture(); } catch (_) {}
+    try { await engine.leaveChannel(); } catch (_) {}
+    try { await engine.stopPreview(); } catch (_) {}
+    try { await engine.release(); } catch (_) {}
+  }
   final Set<int> _remoteUsers = <int>{};
   bool _joined = false;
   bool _muted = true; // مقفول افتراضيًا
@@ -302,6 +314,8 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
     try {
       // الصلاحيات تُطلب فقط عند فتح المايك/الكاميرا أول مرة، لكن نطلب المايك الآن
       // عشان الاستماع/التحدث يشتغل بدون مفاجآت بعد ما المستخدم يفتحه.
+      await _pendingRelease; // انتظر تحرير المحرك السابق بالكامل قبل إنشاء محرك جديد
+      if (!mounted) return;
       final engine = createAgoraRtcEngine();
       _engine = engine;
       await engine.initialize(RtcEngineContext(
@@ -1017,10 +1031,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
     _chatScroll.dispose();
     final engine = _engine;
     if (engine != null) {
-      if (_sharingScreen) { engine.stopScreenCapture(); }
-      engine.leaveChannel();
-      engine.stopPreview();
-      engine.release();
+      _pendingRelease = _releaseEngine(engine, _sharingScreen);
     }
     super.dispose();
   }
