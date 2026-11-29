@@ -4,92 +4,250 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  shots:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 60
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.24.5"
           channel: stable
           cache: true
-
-      - name: Configure Flutter
+      - name: Configure Flutter Android
+        run: echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties
+      - name: Add integration_test
         run: |
-          echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties
-
-      - name: Install Gradle 8.7
+          flutter pub get
+          flutter pub add --dev integration_test --sdk=flutter
+          flutter pub get
+      - name: Patch pdfx and ota_update (same as release build)
         run: |
-          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
-          unzip -q gradle-8.7-bin.zip -d "$HOME/gradle"
-          echo "$HOME/gradle/gradle-8.7/bin" >> "$GITHUB_PATH"
-
-      - name: Create Gradle Wrapper
-        working-directory: android
-        run: gradle wrapper --gradle-version 8.7
-
-      - name: Flutter Pub Get
-        run: flutter pub get
-
-      - name: Patch pdfx for this Flutter version
-        run: |
-          FV=$(flutter --version --machine | python3 -c "import sys,json;print(json.load(sys.stdin)['frameworkVersion'])")
-          echo "Flutter $FV"
-          python3 - "$FV" <<'PY'
-          import sys, glob, os
-          maj, minr = [int(x) for x in sys.argv[1].split('.')[:2]]
-          # pdfx 2.9.x كُتب لـ Flutter 3.27+ (onSurfaceAvailable/onSurfaceCleanup)؛ على الإصدارات الأقدم الأسماء onSurfaceCreated/onSurfaceDestroyed
-          if (maj, minr) >= (3, 27):
-              print('Flutter >= 3.27: no patch needed'); raise SystemExit
-          for f in glob.glob(os.path.expanduser('~/.pub-cache/hosted/pub.dev/pdfx-*/android/src/main/kotlin/io/scer/pdfx/Messages.kt')):
-              s = open(f, encoding='utf-8').read()
-              t = s.replace('onSurfaceAvailable', 'onSurfaceCreated').replace('onSurfaceCleanup', 'onSurfaceDestroyed')
-              if t != s:
-                  open(f, 'w', encoding='utf-8').write(t); print('patched', f)
-              else:
-                  print('already patched', f)
-          PY
-
-      - name: Record resolved Firebase versions
-        run: |
+          for f in ~/.pub-cache/hosted/pub.dev/pdfx-*/android/src/main/kotlin/io/scer/pdfx/Messages.kt; do
+            [ -f "$f" ] || continue
+            sed -i 's/onSurfaceAvailable/onSurfaceCreated/g; s/onSurfaceCleanup/onSurfaceDestroyed/g' "$f"
+          done
+          for f in ~/.pub-cache/hosted/pub.dev/ota_update-*/android/build.gradle; do
+            [ -f "$f" ] || continue
+            sed -i -E 's/compileSdk(Version)?[ =]+[0-9]+/compileSdkVersion 35/' "$f"
+          done
           python3 - <<'PY'
           import re
           s = open('pubspec.lock').read()
-          names = ['firebase_core','firebase_core_platform_interface','firebase_auth',
-                   'firebase_auth_platform_interface','cloud_firestore','firebase_messaging']
+          names = ['firebase_core','firebase_core_platform_interface','firebase_auth','firebase_auth_platform_interface','cloud_firestore','firebase_messaging']
           out = []
           for n in names:
               m = re.search(r'\n  ' + n + r':\n(?:    .*\n)*?    version: "([^"]+)"', s)
               out.append(n.replace('firebase_','fb_') + '=' + (m.group(1) if m else '?'))
-          open('lib/services/build_versions.dart','w').write(
-              "const String kFirebaseVersions = '" + ', '.join(out) + "';\n")
-          print(', '.join(out))
+          open('lib/services/build_versions.dart','w').write("const String kFirebaseVersions = '" + ', '.join(out) + "';\n")
           PY
-
-      - name: Build APK
-        run: flutter build apk --release --no-shrink --split-per-abi --target-platform android-arm,android-arm64 --obfuscate --split-debug-info=build/symbols
-
-      - name: Verify APK
+      - name: Create temporary test accounts (random passwords, never printed)
         run: |
-          ls -lh build/app/outputs/flutter-apk/
-          test -f build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          test -f build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, secrets
+          KEY='AIzaSyBVzHAgc-gLC8uVIylT7gpV1HWgaCvINrs'; P='studio-7708799057-99672'
+          run=os.environ['GITHUB_RUN_ID']
+          def post(url, body, tok=None):
+              h={'Content-Type':'application/json'}
+              if tok: h['Authorization']='Bearer '+tok
+              req=urllib.request.Request(url, json.dumps(body).encode(), h, method='POST')
+              try:
+                  return json.load(urllib.request.urlopen(req))
+              except urllib.error.HTTPError as e:
+                  print('HTTP', e.code, e.read().decode()[:300]); raise
+          def s(v): return {'stringValue': v}
+          out=open(os.environ['GITHUB_ENV'],'a')
+          for role,rname,first,last in [('student','mustafhem','اختبار','طالب تجريبي'),('lecturer','mufhem','اختبار','مفهم تجريبي')]:
+              email=f'fahemt-test-{role}-{run}@example.com'
+              pw=secrets.token_urlsafe(18)+'aA1'
+              print('::add-mask::'+pw)
+              r=post(f'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key={KEY}',{'email':email,'password':pw,'returnSecureToken':True})
+              uid=r['localId']; tok=r['idToken']
+              full=first+' '+last
+              fields={'id':s(uid),'firstName':s(first),'lastName':s(last),'fullName':s(full),'name':s(full),'email':s(email),
+                'phoneNumber':s('+201000000000'),'phone':s('+201000000000'),'role':s(rname),'mode':s('mofahhem' if rname=='mufhem' else 'mostafhem'),
+                'gender':s('male'),'birthDate':s('2000-01-01T00:00:00.000'),'isProfileApproved':{'booleanValue':False},'status':s('active'),
+                'needsProfileCompletion':{'booleanValue':True},'createdAt':s('2026-11-29T00:00:00.000')}
+              post(f'https://firestore.googleapis.com/v1/projects/{P}/databases/(default)/documents/users?documentId={uid}',{'fields':fields},tok)
+              out.write(f'{role.upper()}_EMAIL={email}\n{role.upper()}_PASS={pw}\n')
+              print('created', role, email)
+          PY
+      - name: Write test files
+        run: |
+          mkdir -p integration_test test_driver
+          cat > test_driver/integration_test.dart <<'EOF'
+          import 'dart:io';
+          import 'package:integration_test/integration_test_driver_extended.dart';
+          Future<void> main() async {
+            await integrationDriver(onScreenshot: (String name, List<int> bytes, [Map<String, Object?>? args]) async {
+              final f = File('screenshots/$name.png');
+              await f.create(recursive: true);
+              await f.writeAsBytes(bytes);
+              return true;
+            });
+          }
+          EOF
+          cat > integration_test/shots_test.dart <<'EOF'
+          import 'package:firebase_auth/firebase_auth.dart';
+          import 'package:flutter/material.dart';
+          import 'package:flutter_test/flutter_test.dart';
+          import 'package:go_router/go_router.dart';
+          import 'package:integration_test/integration_test.dart';
+          import 'package:fahmani/main.dart' as app;
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          const kStudentEmail = String.fromEnvironment('STUDENT_EMAIL');
+          const kStudentPass = String.fromEnvironment('STUDENT_PASS');
+          const kLecturerEmail = String.fromEnvironment('LECTURER_EMAIL');
+          const kLecturerPass = String.fromEnvironment('LECTURER_PASS');
+
+          void main() {
+            final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+            testWidgets('screenshots', (t) async {
+              Future<void> settle([int sec = 3]) async {
+                for (var i = 0; i < sec * 4; i++) {
+                  await t.pump(const Duration(milliseconds: 250));
+                }
+              }
+              Future<void> safe(String n, Future<void> Function() f) async {
+                try { await f(); } catch (e) { debugPrint('STEP FAIL $n: $e'); }
+              }
+              Future<void> shot(String n) async {
+                await settle(2);
+                await safe('shot $n', () async { await binding.takeScreenshot(n); });
+                debugPrint('SHOT $n');
+              }
+              Future<void> go(String path) async {
+                await safe('go $path', () async {
+                  final ctx = t.element(find.byType(Scaffold).first);
+                  GoRouter.of(ctx).go(path);
+                  await settle(3);
+                });
+              }
+              Future<void> tapText(String s) async {
+                await safe('tap $s', () async {
+                  await t.tap(find.text(s).last);
+                  await settle(2);
+                });
+              }
+              Future<void> login(String email, String pass) async {
+                await go('/login');
+                await safe('fill login', () async {
+                  final fields = find.byType(TextField);
+                  await t.enterText(fields.at(0), email);
+                  await t.enterText(fields.at(1), pass);
+                  await settle(1);
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  await settle(1);
+                });
+                await tapText('تسجيل الدخول');
+                await settle(8);
+              }
+              Future<void> tabs(String p) async {
+                for (final e in {'courses': 'الكورسات', 'groups': 'المجموعات', 'istifham': 'الاستفهامات', 'mufhems': 'المفهمين', 'more': 'المزيد'}.entries) {
+                  await tapText(e.value);
+                  await shot('${p}_tab_${e.key}');
+                }
+              }
+              Future<void> routes(String p) async {
+                final r = {
+                  'notifications': '/notifications', 'account': '/account', 'favorites': '/favorites',
+                  'requests_browse': '/requests/browse', 'requests_mine': '/requests/mine', 'requests_new': '/requests/new',
+                  'mufhems_list': '/mufhems', 'portfolio': '/portfolio', 'groups_list': '/groups',
+                  'offers_mine': '/offers/mine', 'account_security': '/account-security', 'change_password': '/change-password',
+                  'courses_new': '/courses/new', 'portfolio_new': '/portfolio/new',
+                };
+                for (final e in r.entries) {
+                  await go(e.value);
+                  await shot('${p}_${e.key}');
+                }
+              }
+
+              app.main();
+              await settle(10);
+              await binding.convertFlutterSurfaceToImage();
+              await settle(1);
+              await shot('00_first_screen');
+              await go('/login');
+              await shot('01_login');
+              await go('/signup');
+              await shot('02_signup');
+              await go('/forgot-password');
+              await shot('03_forgot_password');
+
+              await login(kStudentEmail, kStudentPass);
+              await shot('10_student_after_login');
+              await go('/home');
+              await shot('11_student_home');
+              await tabs('12_student');
+              await routes('13_student');
+              await safe('signout', () async { await FirebaseAuth.instance.signOut(); });
+              await settle(2);
+
+              await login(kLecturerEmail, kLecturerPass);
+              await shot('20_lecturer_after_login');
+              await go('/home');
+              await shot('21_lecturer_home');
+              await tabs('22_lecturer');
+              await routes('23_lecturer');
+            });
+          }
+          EOF
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Write drive script
+        run: |
+          cat > ci_drive.sh <<'EOF'
+          adb shell wm size 1080x1920
+          adb shell wm density 420
+          flutter drive --driver=test_driver/integration_test.dart --target=integration_test/shots_test.dart -d emulator-5554 \
+            --dart-define=STUDENT_EMAIL=$STUDENT_EMAIL --dart-define=STUDENT_PASS=$STUDENT_PASS \
+            --dart-define=LECTURER_EMAIL=$LECTURER_EMAIL --dart-define=LECTURER_PASS=$LECTURER_PASS 2>&1 | tee drive.log
+          EOF
+      - name: Run on emulator
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          name: fahmani-release-apk
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash ci_drive.sh
+      - name: Delete temporary test accounts
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request
+          KEY='AIzaSyBVzHAgc-gLC8uVIylT7gpV1HWgaCvINrs'; P='studio-7708799057-99672'
+          def call(url, body=None, tok=None, method='POST'):
+              h={'Content-Type':'application/json'}
+              if tok: h['Authorization']='Bearer '+tok
+              req=urllib.request.Request(url, json.dumps(body).encode() if body is not None else None, h, method=method)
+              try:
+                  return json.load(urllib.request.urlopen(req))
+              except Exception as e:
+                  print('cleanup step failed:', getattr(e,'code',e)); return {}
+          for role in ('STUDENT','LECTURER'):
+              email=os.environ.get(role+'_EMAIL'); pw=os.environ.get(role+'_PASS')
+              if not email or not pw: continue
+              r=call(f'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={KEY}',{'email':email,'password':pw,'returnSecureToken':True})
+              if not r: continue
+              tok=r['idToken']; uid=r['localId']
+              call(f'https://firestore.googleapis.com/v1/projects/{P}/databases/(default)/documents/users/{uid}', None, tok, 'DELETE')
+              call(f'https://identitytoolkit.googleapis.com/v1/accounts:delete?key={KEY}',{'idToken':tok})
+              print('cleanup done for', role)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-screenshots
           path: |
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-          if-no-files-found: error
+            screenshots
+            drive.log
+          if-no-files-found: warn
