@@ -39,9 +39,15 @@ class AppUpdateService {
 
   /// يرجّع التحديث المتاح (أو null). إذا فاتك تحديث إجباري وسيط يُعامل التحديث كإجباري.
   Future<AppUpdateInfo?> check() async {
-    final fs = await _checkFirestore();
-    if (fs != null) return fs;
-    return _checkGithub();
+    // الفحصان بالتوازي وكل واحد له مهلة: لو Firestore علّق أو فشل لا يمنع فحص GitHub.
+    final results = await Future.wait<AppUpdateInfo?>([
+      _checkFirestore().timeout(const Duration(seconds: 8), onTimeout: () => null),
+      _checkGithub().timeout(const Duration(seconds: 15), onTimeout: () => null),
+    ]);
+    final fs = results[0];
+    final gh = results[1];
+    if (fs != null && (gh == null || fs.mandatory || fs.versionCode >= gh.versionCode)) return fs;
+    return gh ?? fs;
   }
 
   static const _ghLatest = 'https://api.github.com/repos/minostore/mp42/releases/latest';
