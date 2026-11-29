@@ -122,7 +122,7 @@ jobs:
               }
               Future<void> go(String path) async {
                 await safe('go $path', () async {
-                  final ctx = t.element(find.byType(Scaffold).first);
+                  final ctx = t.element(find.byType(Navigator).first);
                   GoRouter.of(ctx).go(path);
                   await settle(3);
                 });
@@ -243,6 +243,16 @@ jobs:
               call(f'https://identitytoolkit.googleapis.com/v1/accounts:delete?key={KEY}',{'idToken':tok})
               print('cleanup done for', role)
           PY
+      - name: Publish screenshots to a side branch
+        if: always()
+        run: |
+          grep -E 'SHOT|STEP FAIL' drive.log | sed -E 's/^.*I\/flutter \( *[0-9]+\): //' > screenshots/summary.txt || true
+          git config user.name ci
+          git config user.email ci@example.com
+          git checkout -B shots-out
+          git add -f screenshots
+          git commit -m 'screenshots' || true
+          git push -f origin shots-out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
