@@ -209,7 +209,7 @@ jobs:
           cat > ci_drive.sh <<'EOF'
           adb shell wm size 1080x1920
           adb shell wm density 420
-          flutter drive --driver=test_driver/integration_test.dart --target=integration_test/shots_test.dart -d emulator-5554 \
+          flutter drive --driver=test_driver/integration_test.dart --target=integration_test/shots_test.dart -d emulator-5554 --build-name 1.1.99 --build-number 999 \
             --dart-define=STUDENT_EMAIL=$STUDENT_EMAIL --dart-define=STUDENT_PASS=$STUDENT_PASS \
             --dart-define=LECTURER_EMAIL=$LECTURER_EMAIL --dart-define=LECTURER_PASS=$LECTURER_PASS 2>&1 | tee drive.log
           EOF
