@@ -1,0 +1,36 @@
+Analyzing mp42...                                               
+
+warning • Unused import: '../theme/app_theme.dart' • lib/screens/account_security_screen.dart:5:8 • unused_import
+warning • The receiver can't be null, so the null-aware operator '?.' is unnecessary • lib/screens/account_tab.dart:99:197 • invalid_null_aware_operator
+warning • Unused import: '../widgets/smart_image.dart' • lib/screens/agora_meeting_room.dart:9:8 • unused_import
+   info • The declaration '_toggleRecording' isn't referenced • lib/screens/agora_meeting_room.dart:176:16 • unused_element
+warning • The left operand can't be null, so the right operand is never executed • lib/screens/agora_meeting_room.dart:361:51 • dead_null_aware_expression
+   info • The declaration '_toggleMuteStudent' isn't referenced • lib/screens/agora_meeting_room.dart:794:8 • unused_element
+   info • 'onPopInvoked' is deprecated and shouldn't be used. Use onPopInvokedWithResult instead. This feature was deprecated after v3.22.0-12.0.pre • lib/screens/agora_meeting_room.dart:1049:7 • deprecated_member_use
+warning • Unused import: 'package:cached_network_image/cached_network_image.dart' • lib/screens/app_update_screen.dart:3:8 • unused_import
+warning • The value of the field 'muted' isn't used • lib/screens/app_update_screen.dart:16:16 • unused_field
+warning • The value of the field 'bg' isn't used • lib/screens/app_update_screen.dart:17:16 • unused_field
+warning • The value of the field 'soft' isn't used • lib/screens/app_update_screen.dart:18:16 • unused_field
+warning • Unused import: 'package:cached_network_image/cached_network_image.dart' • lib/screens/course_detail_screen.dart:8:8 • unused_import
+warning • Unused import: '../theme/app_theme.dart' • lib/screens/edit_profile_screen.dart:9:8 • unused_import
+warning • Unused import: 'package:firebase_auth/firebase_auth.dart' • lib/screens/home_shell.dart:4:8 • unused_import
+warning • Unused import: '../theme/app_theme.dart' • lib/screens/instructor_dashboard_screen.dart:6:8 • unused_import
+warning • The value of the field '_bot' isn't used • lib/screens/phone_otp_screen.dart:21:10 • unused_field
+warning • Unused import: '../services/firebase_bootstrap.dart' • lib/screens/splash_screen.dart:2:8 • unused_import
+warning • The value of the field '_functions' isn't used • lib/services/admin_service.dart:6:27 • unused_field
+   info • The import of 'dart:ui' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/foundation.dart' • lib/services/error_center.dart:3:8 • unnecessary_import
+   info • The import of 'package:cloud_firestore/cloud_firestore.dart' is unnecessary because all of the used elements are also provided by the import of 'package:firebase_auth/firebase_auth.dart' • lib/services/error_center.dart:5:8 • unnecessary_import
+   info • The import of 'package:firebase_core/firebase_core.dart' is unnecessary because all of the used elements are also provided by the import of 'package:firebase_auth/firebase_auth.dart' • lib/services/error_center.dart:7:8 • unnecessary_import
+warning • Unused import: 'error_center.dart' • lib/services/groups_service.dart:7:8 • unused_import
+   info • The import of 'package:flutter/foundation.dart' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/material.dart' • lib/services/meeting_service.dart:3:8 • unnecessary_import
+warning • Unused import: 'api_functions.dart' • lib/services/meeting_service.dart:6:8 • unused_import
+warning • The value of the local variable 'email' isn't used • lib/services/meeting_service.dart:145:13 • unused_local_variable
+warning • The value of the local variable 'avatar' isn't used • lib/services/meeting_service.dart:146:13 • unused_local_variable
+warning • Unnecessary type check; the result is always 'true' • lib/services/meeting_service.dart:242:31 • unnecessary_type_check
+warning • Unused import: 'r2_worker_service.dart' • lib/services/video_service.dart:4:8 • unused_import
+warning • The value of the field '_db' isn't used • lib/services/video_service.dart:14:27 • unused_field
+   info • 'useMaterial3' is deprecated and shouldn't be used. Use a ThemeData constructor (.from, .light, or .dark) instead. These constructors all have a useMaterial3 argument, and they set appropriate default values based on its value. See the useMaterial3 API documentation for full details. This feature was deprecated after v3.13.0-0.2.pre • lib/theme/app_theme.dart:126:7 • deprecated_member_use
+warning • Unused import: 'package:cached_network_image/cached_network_image.dart' • lib/widgets/course_card.dart:3:8 • unused_import
+warning • Unused import: 'package:cached_network_image/cached_network_image.dart' • lib/widgets/user_avatar.dart:1:8 • unused_import
+
+32 issues found. (ran in 22.8s)
