@@ -14,6 +14,7 @@ warning • Unused import: 'package:cached_network_image/cached_network_image.da
 warning • Unused import: '../theme/app_theme.dart' • lib/screens/edit_profile_screen.dart:9:8 • unused_import
 warning • Unused import: 'package:firebase_auth/firebase_auth.dart' • lib/screens/home_shell.dart:4:8 • unused_import
 warning • Unused import: '../theme/app_theme.dart' • lib/screens/instructor_dashboard_screen.dart:6:8 • unused_import
+warning • The value of the field '_bot' isn't used • lib/screens/phone_otp_screen.dart:21:10 • unused_field
 warning • Unused import: '../services/firebase_bootstrap.dart' • lib/screens/splash_screen.dart:2:8 • unused_import
 warning • The value of the field '_functions' isn't used • lib/services/admin_service.dart:6:27 • unused_field
    info • The import of 'dart:ui' is unnecessary because all of the used elements are also provided by the import of 'package:flutter/foundation.dart' • lib/services/error_center.dart:3:8 • unnecessary_import
@@ -31,4 +32,4 @@ warning • The value of the field '_db' isn't used • lib/services/video_servi
 warning • Unused import: 'package:cached_network_image/cached_network_image.dart' • lib/widgets/course_card.dart:3:8 • unused_import
 warning • Unused import: 'package:cached_network_image/cached_network_image.dart' • lib/widgets/user_avatar.dart:1:8 • unused_import
 
-30 issues found. (ran in 19.0s)
+31 issues found. (ran in 20.2s)
