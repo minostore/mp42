@@ -11,6 +11,8 @@ import '../data/categories_tree.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
+import '../services/api_functions.dart';
+import '../widgets/verified_badge.dart';
 import 'hub_common.dart';
 
 final _db = FirebaseFirestore.instance;
@@ -66,7 +68,7 @@ class _MufhemsScreenState extends State<MufhemsScreen> {
                       leading: UserAvatar(photoUrl: pic, gender: (m['gender'] ?? '').toString(), radius: 26),
                       title: Row(children: [
                         Flexible(child: Text((m['fullName'] ?? 'مفهم').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
-                        if (m['isVerified'] == true) const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.verified, size: 16, color: Color(0xFF2563EB))),
+                        if (isVerifiedUser(m)) const VerifiedBadge(size: 18),
                       ]),
                       subtitle: Text((m['specialization'] ?? '').toString()),
                       trailing: const Icon(Icons.chevron_left),
@@ -104,7 +106,7 @@ class MufhemProfileScreen extends StatelessWidget {
             Center(
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text((m['fullName'] ?? 'مفهم').toString(), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-                if (m['isVerified'] == true) const Padding(padding: EdgeInsets.only(right: 6), child: Icon(Icons.verified, size: 20, color: Color(0xFF2563EB))),
+                if (isVerifiedUser(m)) const VerifiedBadge(size: 22),
               ]),
             ),
             if ((m['specialization'] ?? '').toString().isNotEmpty) Center(child: Text(m['specialization'].toString(), style: const TextStyle(color: AppColors.muted))),
@@ -119,13 +121,16 @@ class MufhemProfileScreen extends StatelessWidget {
             const SizedBox(height: 20),
             const Text('أعمال المفهم', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
             const SizedBox(height: 8),
-            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: _db.collection('portfolio').where('mufhemId', isEqualTo: mufhemId).where('status', isEqualTo: 'approved').snapshots(),
-              builder: (context, w) {
-                final works = w.data?.docs ?? [];
-                if (works.isEmpty) return const EmptyHint(icon: Icons.video_library_outlined, text: 'لا توجد أعمال منشورة بعد');
-                return _WorksGrid(works: works);
-              },
+            _PublicWorksCourses(
+              publicId: (m['publicId'] ?? '').toString(),
+              fallback: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: _db.collection('portfolio').where('mufhemId', isEqualTo: mufhemId).where('status', isEqualTo: 'approved').snapshots(),
+                builder: (context, w) {
+                  final works = w.data?.docs ?? [];
+                  if (works.isEmpty) return const EmptyHint(icon: Icons.video_library_outlined, text: 'لا توجد أعمال منشورة بعد');
+                  return _WorksGrid(works: works);
+                },
+              ),
             ),
           ]);
         },
@@ -337,6 +342,83 @@ class _AddWorkFab extends StatelessWidget {
           icon: const Icon(Icons.add),
           label: const Text('إضافة عمل'),
         );
+      },
+    );
+  }
+}
+
+
+/// أعمال وكورسات المفهم من الخادم (getPublicProfile)، وعند الفشل نعرض الأعمال من Firestore كما كانت.
+class _PublicWorksCourses extends StatefulWidget {
+  final String publicId;
+  final Widget fallback;
+  const _PublicWorksCourses({required this.publicId, required this.fallback});
+  @override
+  State<_PublicWorksCourses> createState() => _PublicWorksCoursesState();
+}
+
+class _PublicWorksCoursesState extends State<_PublicWorksCourses> {
+  Future<Map<String, dynamic>>? _f;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.publicId.isNotEmpty) {
+      _f = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('getPublicProfile')
+          .call<Map<String, dynamic>>({'publicId': widget.publicId, 'worksLimit': 30, 'coursesLimit': 30}).then((r) => r.data);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = _f;
+    if (f == null) return widget.fallback;
+    return FutureBuilder<Map<String, dynamic>>(
+      future: f,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
+        if (snap.hasError || snap.data == null) return widget.fallback;
+        final d = snap.data!;
+        final works = (d['works'] is List) ? (d['works'] as List).whereType<Map>().toList() : <Map>[];
+        final courses = (d['courses'] is List) ? (d['courses'] as List).whereType<Map>().toList() : <Map>[];
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (works.isEmpty) const EmptyHint(icon: Icons.video_library_outlined, text: 'لا توجد أعمال منشورة بعد'),
+          for (final w in works)
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if ((w['mediaType'] ?? '').toString() != 'video' && (w['mediaUrl'] ?? '').toString().isNotEmpty)
+                  CachedNetworkImage(imageUrl: w['mediaUrl'].toString(), height: 180, width: double.infinity, fit: BoxFit.cover, errorWidget: (_, __, ___) => const SizedBox(height: 60, child: Center(child: Icon(Icons.broken_image_outlined)))),
+                if ((w['mediaType'] ?? '').toString() == 'video')
+                  Container(height: 70, color: AppColors.paperDim, child: const Center(child: Icon(Icons.play_circle_outline, size: 36))),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text((w['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                    if ((w['description'] ?? '').toString().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(w['description'].toString(), maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.muted))),
+                  ]),
+                ),
+              ]),
+            ),
+          const SizedBox(height: 20),
+          const Text('كورسات المفهم', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 8),
+          if (courses.isEmpty) const EmptyHint(icon: Icons.menu_book_outlined, text: 'لا توجد كورسات منشورة بعد'),
+          for (final c in courses)
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                onTap: () => context.push('/course/${c['id']}'),
+                leading: (c['coverUrl'] ?? '').toString().isEmpty
+                    ? const Icon(Icons.menu_book_outlined, size: 36)
+                    : ClipRRect(borderRadius: BorderRadius.circular(8), child: CachedNetworkImage(imageUrl: c['coverUrl'].toString(), width: 56, height: 56, fit: BoxFit.cover, errorWidget: (_, __, ___) => const Icon(Icons.menu_book_outlined))),
+                title: Text((c['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text('${c['promotionalPrice'] ?? c['price'] ?? 0} ج.م  •  ${c['studentsCount'] ?? 0} طالب'),
+                trailing: const Icon(Icons.chevron_left),
+              ),
+            ),
+        ]);
       },
     );
   }

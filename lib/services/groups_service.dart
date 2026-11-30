@@ -120,6 +120,26 @@ class GroupsService {
     String? email,
     String? avatar,
   }) async {
+    // قفل واحد: لا تُفتح غرفتان معًا (ضغطة مزدوجة/رابط + زر) لأن uid واحد في Agora يطرد الاتصال الأقدم فيظهر «دخول متكرر»
+    if (joinBusy) return false;
+    joinBusy = true;
+    try {
+      return await _joinSessionInner(context: context, groupId: groupId, sessionId: sessionId, displayName: displayName, email: email, avatar: avatar);
+    } finally {
+      joinBusy = false;
+    }
+  }
+
+  static bool joinBusy = false;
+
+  Future<bool> _joinSessionInner({
+    required BuildContext context,
+    required String groupId,
+    required String sessionId,
+    required String displayName,
+    String? email,
+    String? avatar,
+  }) async {
     final d = await AgoraTokenService.groupToken(groupId, sessionId);
     final appId = (d['appId'] ?? '').toString().trim();
     final channel = (d['channel'] ?? '').toString().trim();

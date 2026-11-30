@@ -10,6 +10,7 @@ import '../services/gender_rules.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
+import '../widgets/identity_gate.dart';
 import 'hub_common.dart';
 
 CollectionReference<Map<String, dynamic>> get _istifhams => FirebaseFirestore.instance.collection('istifhams');
@@ -454,6 +455,7 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال عرضك بنجاح')));
       context.pop();
     } catch (e) {
+      if (mounted && await showIdentityRequiredIfNeeded(context, e, deniedCounts: true)) return;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل إرسال العرض: $e')));
     } finally {
       if (mounted) setState(() => _saving = false);

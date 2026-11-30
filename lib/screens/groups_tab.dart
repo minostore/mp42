@@ -9,6 +9,7 @@ import '../services/groups_service.dart';
 import '../data/categories_tree.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
+import '../widgets/identity_gate.dart';
 
 /// تبويب «المجموعات»: المجموعات التي أنشأها المُفهم + المجموعات التي انضم لها الطالب (تظهر تلقائيًا من منصة فهمت).
 class GroupsTab extends StatefulWidget {
@@ -103,6 +104,7 @@ class _GroupsTabState extends State<GroupsTab> {
       final id = (r.data['groupId'] ?? '').toString();
       if (mounted && id.isNotEmpty) context.push('/group/$id');
     } catch (e) {
+      if (mounted && await showIdentityRequiredIfNeeded(context, e)) return;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }
