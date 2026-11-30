@@ -1,0 +1,167 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../services/api_functions.dart';
+import '../theme/app_theme.dart';
+
+/// التحقق من رقم الواتساب عند التسجيل. يرجع (عبر Navigator.pop) نص الإثبات proof عند النجاح، أو null عند الإلغاء.
+class PhoneOtpScreen extends StatefulWidget {
+  /// رقم دولي كامل بدون + وبدون صفر محلي، مثال 201012345678
+  final String phone;
+  const PhoneOtpScreen({super.key, required this.phone});
+  @override
+  State<PhoneOtpScreen> createState() => _PhoneOtpScreenState();
+}
+
+class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
+  final _code = TextEditingController();
+  String _bot = '';
+  bool _busy = false;
+  bool _asked = false;
+  String? _error;
+  String? _info;
+  int _cool = 0;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _code.dispose();
+    super.dispose();
+  }
+
+  String _msg(Object e) {
+    if (e is FirebaseFunctionsException) {
+      if (e.code == 'resource-exhausted') return 'محاولات كثيرة، انتظر قليلًا ثم أعد المحاولة.';
+      return e.message ?? e.code;
+    }
+    return e.toString();
+  }
+
+  void _startCooldown() {
+    _timer?.cancel();
+    setState(() => _cool = 60);
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() => _cool = _cool > 0 ? _cool - 1 : 0);
+      if (_cool == 0) t.cancel();
+    });
+  }
+
+  /// المسار الأساسي: المستخدم يرسل «كود التحقق» لبوت الواتساب فيرد عليه بالكود.
+  Future<void> _openWhatsapp() async {
+    if (_busy || _cool > 0) return;
+    setState(() { _busy = true; _error = null; _info = null; });
+    try {
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('sendWhatsappOtp')
+          .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'inbound'});
+      final bot = (r.data['bot'] ?? '').toString();
+      if (bot.isEmpty) throw Exception('تعذر تجهيز رقم البوت');
+      _bot = bot;
+      _asked = true;
+      _startCooldown();
+      final uri = Uri.parse('https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}');
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) setState(() => _error = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم $bot يدويًا.');
+      if (mounted) setState(() => _info = 'أرسل الرسالة في واتساب، سيرد عليك البوت بكود من 6 أرقام. ارجع هنا واكتبه.');
+    } catch (e) {
+      if (mounted) setState(() => _error = _msg(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// مسار بديل: البوت يرسل الكود إلى الرقم مباشرة.
+  Future<void> _sendCode() async {
+    if (_busy || _cool > 0) return;
+    setState(() { _busy = true; _error = null; _info = null; });
+    try {
+      await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('sendWhatsappOtp')
+          .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'send'});
+      _asked = true;
+      _startCooldown();
+      if (mounted) setState(() => _info = 'أرسلنا كودًا من 6 أرقام إلى واتساب. اكتبه هنا.');
+    } catch (e) {
+      if (mounted) setState(() => _error = '${_msg(e)}\nجرّب زر «افتح واتساب وأرسل الرسالة».');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _verify() async {
+    final code = _code.text.trim();
+    if (code.length != 6) { setState(() => _error = 'اكتب الكود المكوّن من 6 أرقام'); return; }
+    setState(() { _busy = true; _error = null; });
+    try {
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('verifyWhatsappOtp')
+          .call<Map<String, dynamic>>({'phone': widget.phone, 'code': code});
+      final d = r.data;
+      if (d['uid'] != null && d['uid'].toString().isNotEmpty) {
+        if (mounted) setState(() => _error = 'هذا الرقم مسجّل بحساب موجود بالفعل. سجّل الدخول بدل إنشاء حساب جديد.');
+        return;
+      }
+      final proof = (d['proof'] ?? '').toString();
+      if (proof.isEmpty) throw Exception('لم يصل إثبات التحقق من الخادم');
+      if (mounted) Navigator.of(context).pop(proof);
+    } catch (e) {
+      if (mounted) setState(() => _error = _msg(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('التحقق من رقم الواتساب')),
+      body: SafeArea(
+        child: ListView(padding: const EdgeInsets.all(20), children: [
+          const Icon(Icons.sms_outlined, size: 56, color: AppColors.primaryDark),
+          const SizedBox(height: 12),
+          Text('للتأكد أن الرقم +${widget.phone} لك، سنتحقق منه عبر واتساب.', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, height: 1.6)),
+          const SizedBox(height: 18),
+          ElevatedButton.icon(
+            onPressed: (_busy || _cool > 0) ? null : _openWhatsapp,
+            icon: const Icon(Icons.chat),
+            label: Text(_cool > 0 ? 'أعد المحاولة بعد $_cool ث' : 'افتح واتساب وأرسل الرسالة'),
+          ),
+          const SizedBox(height: 8),
+          TextButton(onPressed: (_busy || _cool > 0) ? null : _sendCode, child: const Text('أرسل لي الكود على واتساب مباشرة')),
+          if (_info != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_info!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted, height: 1.6))),
+          if (_asked) ...[
+            const SizedBox(height: 14),
+            TextField(
+              controller: _code,
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              maxLength: 6,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.w900),
+              decoration: const InputDecoration(labelText: 'كود التحقق'),
+            ),
+            const SizedBox(height: 8),
+            ElevatedButton(
+              onPressed: _busy ? null : _verify,
+              child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('تأكيد'),
+            ),
+          ],
+          if (_error != null)
+            Container(
+              margin: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(12)),
+              child: Text(_error!, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w700)),
+            ),
+          const SizedBox(height: 8),
+          TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: const Text('رجوع')),
+        ]),
+      ),
+    );
+  }
+}

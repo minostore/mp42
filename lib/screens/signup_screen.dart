@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/countries.dart';
+import '../services/api_functions.dart';
+import 'phone_otp_screen.dart';
 import '../theme/app_theme.dart';
 
 /// إنشاء حساب جديد — نفس حقول وقواعد التسجيل في منصة الويب.
@@ -58,6 +60,16 @@ class _SignupScreenState extends State<SignupScreen> {
     return null;
   }
 
+  /// سياسة الخادم: هل التسجيل يتطلب التحقق من الواتساب؟ (لو تعذر الاتصال أو البوت متوقف لا نمنع التسجيل)
+  Future<bool> _otpRequired() async {
+    try {
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('getOtpPolicy').call<Map<String, dynamic>>({});
+      return r.data['requireOtpOnSignup'] == true && r.data['bridgeUp'] != false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _submit() async {
     final err = _validate();
     if (err != null) {
@@ -70,6 +82,13 @@ class _SignupScreenState extends State<SignupScreen> {
     });
     try {
       final email = _email.text.trim().toLowerCase();
+      final otpPhone = '${_country.code}${_phone.text.trim().replaceAll(RegExp(r'^0+'), '')}';
+      String? proof;
+      if (await _otpRequired()) {
+        if (!mounted) return;
+        proof = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => PhoneOtpScreen(phone: otpPhone)));
+        if (proof == null) return; // أُلغي التحقق
+      }
       final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: _pass.text);
       final user = cred.user!;
       final fullName = '${_first.text.trim()} ${_last.text.trim()}';
@@ -95,6 +114,11 @@ class _SignupScreenState extends State<SignupScreen> {
         'createdAt': DateTime.now().toIso8601String(),
         'joinedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+      if (proof != null) {
+        try {
+          await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('markPhoneVerified').call<Map<String, dynamic>>({'phone': otpPhone, 'proof': proof});
+        } catch (_) {/* يمكن توثيق الرقم لاحقًا */}
+      }
       if (mounted) context.go('/home');
     } on FirebaseAuthException catch (e) {
       setState(() => _error = switch (e.code) {
