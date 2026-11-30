@@ -1,0 +1,46 @@
+name: Apply overlay and analyze
+
+on:
+  push:
+    branches:
+      - dev48
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev48
+      - name: Apply overlay
+        run: |
+          if [ -f overlay.tar.gz ]; then
+            tar xzf overlay.tar.gz
+            rm overlay.tar.gz
+            git config user.name "overlay-bot"
+            git config user.email "overlay-bot@users.noreply.github.com"
+            git add -A
+            git commit -m "Apply overlay changes" || true
+            git push origin HEAD:dev48
+            echo APPLIED > /tmp/applied
+          else
+            echo "no overlay"
+          fi
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+          cache: true
+      - name: Analyze
+        run: |
+          if [ ! -f /tmp/applied ]; then exit 0; fi
+          flutter pub get
+          flutter analyze --no-pub > /tmp/analyze.txt 2>&1 || true
+          cp /tmp/analyze.txt analyze.txt
+          git add analyze.txt
+          git commit -m "analyze output" || true
+          git push origin HEAD:dev48
+          if grep -E "^ +error " /tmp/analyze.txt; then exit 1; fi
