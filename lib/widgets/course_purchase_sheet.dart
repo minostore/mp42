@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../models/course.dart';
 import '../services/api_functions.dart';
+import '../services/payment_receipt_service.dart';
 
 /// نافذة شراء كورس (نفس منطق المنصة): الدفع من رصيد المحفظة، أو بطرق الدفع الخارجية
 /// (يكتب المستخدم الرقم الذي دفع منه، ويُفعَّل الكورس بعد التحقق من العملية).
@@ -34,6 +35,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
   bool _loading = true;
   bool _busy = false;
   String? _msg;
+  PickedReceipt? _receipt;
 
   @override
   void initState() {
@@ -95,8 +97,16 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
         'source': 'app',
       });
       final pending = res.data['pending'] == true;
+      // إيصال الدفع (اختياري): يُرفع بعد إنشاء الدفعة ولا يُفشل الشراء لو تعذّر
+      var receiptNote = '';
+      final rc = _receipt;
+      if (rc != null && _method != 'balance') {
+        final pid = (res.data['paymentId'] ?? res.data['id'] ?? res.data['orderId'] ?? '').toString();
+        final ok = pid.isNotEmpty && await PaymentReceiptService.instance.upload(pid, rc);
+        receiptNote = ok ? ' وتم إرفاق الإيصال' : ' (تعذر إرفاق الإيصال، يمكنك إرساله لاحقًا)';
+      }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pending ? 'تم استلام طلبك، سيُفعَّل الكورس بعد التحقق من الدفع' : 'تم شراء الكورس بنجاح')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text((pending ? 'تم استلام طلبك، سيُفعَّل الكورس بعد التحقق من الدفع' : 'تم شراء الكورس بنجاح') + receiptNote)));
       Navigator.pop(context, true);
     } on FirebaseFunctionsException catch (e) {
       if (mounted) setState(() => _msg = e.message ?? 'تعذر إتمام الشراء');
@@ -155,6 +165,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
                         trailing: IconButton(icon: const Icon(Icons.copy, size: 18), onPressed: () => Clipboard.setData(ClipboardData(text: a['number']!))),
                       ),
                     TextField(controller: _phone, keyboardType: TextInputType.phone, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'الرقم الذي دفعت منه')),
+                    ReceiptPickerField(value: _receipt, onChanged: (v) => setState(() => _receipt = v)),
                   ],
                   if (_msg != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_msg!, style: const TextStyle(color: Color(0xFFDC2626)))),
                   const SizedBox(height: 14),

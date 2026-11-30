@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../screens/app_update_screen.dart';
 import '../services/app_update_service.dart';
@@ -45,7 +46,14 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (!mounted) return;
     }
-    final u = await AppUpdateService.instance.check();
+    var u = await AppUpdateService.instance.check();
+    // التحديث الاختياري: لا يظهر مرة أخرى لنفس الإصدار بعد أن يتجاهله المستخدم
+    if (u != null && !u.mandatory) {
+      try {
+        final sp = await SharedPreferences.getInstance();
+        if ((sp.getInt('dismissed_update_code') ?? 0) >= u.versionCode) u = null;
+      } catch (_) {}
+    }
     if (mounted) setState(() => _update = u);
   }
 
@@ -58,7 +66,13 @@ class _UpdateGateState extends State<UpdateGate> with WidgetsBindingObserver {
       fit: StackFit.expand,
       children: [
         Offstage(offstage: show, child: TickerMode(enabled: !show, child: widget.child)),
-        if (show) Positioned.fill(child: AppUpdateScreen(update: u, onSkip: () => setState(() => _skipped = true))),
+        if (show) Positioned.fill(child: AppUpdateScreen(update: u, onSkip: () async {
+          setState(() => _skipped = true);
+          try {
+            final sp = await SharedPreferences.getInstance();
+            await sp.setInt('dismissed_update_code', u.versionCode);
+          } catch (_) {}
+        })),
       ],
     );
   }

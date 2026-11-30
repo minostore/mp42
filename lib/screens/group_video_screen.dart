@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/pip_service.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/groups_service.dart';
@@ -53,6 +54,8 @@ class _GroupVideoScreenState extends State<GroupVideoScreen> {
   @override
   void initState() {
     super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    PipService.allow(true);
     _protection.enable();
     try { const MethodChannel('masar_app/audio_protection').invokeMethod('blockAudioCapture'); } catch (_) {}
     _load();
@@ -239,6 +242,7 @@ class _GroupVideoScreenState extends State<GroupVideoScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    PipService.allow(false);
     _c?.dispose();
     _protection.disable();
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);

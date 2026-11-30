@@ -150,7 +150,7 @@ class _MasarAppState extends State<MasarApp> {
           textDirection: TextDirection.rtl,
           child: Stack(
             children: [
-              UpdateGate(child: child ?? const SizedBox()),
+              UpdateGate(child: SafeArea(top: false, left: false, right: false, child: child ?? const SizedBox())),
               // iOS-only in practice (Android never sets _blockContent since
               // FLAG_SECURE already blocks capture at the OS level). Covers
               // every screen — not just the player — the instant a

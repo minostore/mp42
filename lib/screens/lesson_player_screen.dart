@@ -2,6 +2,8 @@ import '../widgets/post_session_prompt.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/pip_service.dart';
+import '../services/certificate_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
@@ -54,6 +56,16 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     if (!atEnd) return;
     _endShown = true;
     _saveProgress(completed: true).catchError((_) {}); // الدرس اكتمل → يزيد شريط تقدم الكورس
+    // تسجيل الإتمام على السيرفر: عند اكتمال الكورس كله تُصدَر الشهادة تلقائيًا
+    CertificateService.instance.reportLessonProgress(courseId: widget.courseId, lessonId: widget.lessonId).then((cert) {
+      if (cert != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          content: const Text('مبروك! تم إصدار شهادتك لإتمام الكورس'),
+          action: SnackBarAction(label: 'شهاداتي', onPressed: () => context.push('/certificates')),
+        ));
+      }
+    });
     _showEndPrompt();
   }
 
@@ -77,6 +89,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    PipService.allow(true);
     try { const MethodChannel('masar_app/audio_protection').invokeMethod('blockAudioCapture'); } catch (_) {}
     _load();
   }
@@ -459,6 +473,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    PipService.allow(false);
     _saveProgress();
     _progressTimer?.cancel();
     _urlRefreshTimer?.cancel();
