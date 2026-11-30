@@ -17,7 +17,9 @@ class FirebaseFunctionsException implements Exception {
   final String? technical;
   final String? link;
   final String? functionName;
-  FirebaseFunctionsException({required this.code, this.message, this.cause, this.fix, this.technical, this.link, this.functionName});
+  /// تفاصيل إضافية من الخادم (مثل details.code = identity-required)
+  final dynamic details;
+  FirebaseFunctionsException({required this.code, this.message, this.cause, this.fix, this.technical, this.link, this.functionName, this.details});
 
   @override
   String toString() => message ?? code;
@@ -183,6 +185,7 @@ class HttpsCallable {
         technical: (map['technical'] ?? 'HTTP ${response.statusCode} /api/fn/$name').toString(),
         link: map['link']?.toString(),
         functionName: name,
+        details: map['details'],
       );
       // الأخطاء التقنية (لها سبب/حل) تظهر فورًا؛ أخطاء المنطق العادية يعرضها المستدعي
       // «unauthenticated» بدون مستخدم مسجّل (مثل لحظة تسجيل الخروج) ليس عطلًا: لا نعرضه

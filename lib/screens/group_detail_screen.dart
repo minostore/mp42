@@ -242,7 +242,13 @@ class _GroupSessionScreenState extends State<GroupSessionScreen> {
 
   Future<void> _join() async {
     if (_joining) return;
+    if (GroupsService.joinBusy) {
+      // صفحة مكررة (ضغطة مزدوجة أو رابط): أغلقها ولا تفتح غرفة ثانية
+      if (mounted && context.canPop()) context.pop();
+      return;
+    }
     setState(() { _joining = true; _error = null; });
+    var finished = false;
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) throw Exception('سجّل الدخول أولًا');
@@ -256,11 +262,16 @@ class _GroupSessionScreenState extends State<GroupSessionScreen> {
         avatar: profile?.photoUrl,
       );
       if (mounted) setState(() => _recordHint = hint);
+      finished = true;
     } catch (e, st) {
       if (e is! FirebaseFunctionsException) ErrorCenter.instance.report(e, where: 'دخول الجلسة المباشرة', stack: st);
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _joining = false);
+    }
+    // بعد انتهاء الغرفة نرجع للمجموعة بدل البقاء على صفحة فيها زر «دخول الاجتماع» (كانت تبدو كدخول متكرر)
+    if (finished && mounted) {
+      if (context.canPop()) { context.pop(); } else { context.go('/group/${widget.groupId}'); }
     }
   }
 

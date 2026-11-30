@@ -11,6 +11,7 @@ import '../services/api_functions.dart';
 import '../services/r2_upload.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
+import '../widgets/identity_gate.dart';
 
 class _LessonDraft {
   final title = TextEditingController();
@@ -150,6 +151,7 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
       _toast('تم رفع الكورس، وسيظهر بعد مراجعة الإدارة');
       context.pop();
     } catch (e) {
+      if (mounted && await showIdentityRequiredIfNeeded(context, e, deniedCounts: true)) return;
       if (mounted) _toast('تعذر إنشاء الكورس: ${e is FirebaseFunctionsException ? (e.message ?? e.code) : e}');
     } finally {
       if (mounted) setState(() => _busy = false);

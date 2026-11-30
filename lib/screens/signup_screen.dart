@@ -1,10 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/countries.dart';
+import '../services/api_functions.dart';
+import 'phone_otp_screen.dart';
 import '../theme/app_theme.dart';
 
 /// إنشاء حساب جديد — نفس حقول وقواعد التسجيل في منصة الويب.
@@ -57,6 +60,16 @@ class _SignupScreenState extends State<SignupScreen> {
     return null;
   }
 
+  /// سياسة الخادم: هل التسجيل يتطلب التحقق من الواتساب؟ (لو تعذر الاتصال أو البوت متوقف لا نمنع التسجيل)
+  Future<bool> _otpRequired() async {
+    try {
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('getOtpPolicy').call<Map<String, dynamic>>({});
+      return r.data['requireOtpOnSignup'] == true && r.data['bridgeUp'] != false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _submit() async {
     final err = _validate();
     if (err != null) {
@@ -69,6 +82,13 @@ class _SignupScreenState extends State<SignupScreen> {
     });
     try {
       final email = _email.text.trim().toLowerCase();
+      final otpPhone = '${_country.code}${_phone.text.trim().replaceAll(RegExp(r'^0+'), '')}';
+      String? proof;
+      if (await _otpRequired()) {
+        if (!mounted) return;
+        proof = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => PhoneOtpScreen(phone: otpPhone)));
+        if (proof == null) return; // أُلغي التحقق
+      }
       final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: _pass.text);
       final user = cred.user!;
       final fullName = '${_first.text.trim()} ${_last.text.trim()}';
@@ -87,13 +107,18 @@ class _SignupScreenState extends State<SignupScreen> {
         'role': _role,
         'mode': _role == 'mufhem' ? 'mofahhem' : 'mostafhem',
         'gender': _gender,
-        'birthDate': _birth!.toIso8601String(),
+        'birthDate': '${_birth!.year.toString().padLeft(4, '0')}-${_birth!.month.toString().padLeft(2, '0')}-${_birth!.day.toString().padLeft(2, '0')}',
         'isProfileApproved': false,
         'status': 'active',
         'needsProfileCompletion': true,
         'createdAt': DateTime.now().toIso8601String(),
         'joinedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+      if (proof != null) {
+        try {
+          await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('markPhoneVerified').call<Map<String, dynamic>>({'phone': otpPhone, 'proof': proof});
+        } catch (_) {/* يمكن توثيق الرقم لاحقًا */}
+      }
       if (mounted) context.go('/home');
     } on FirebaseAuthException catch (e) {
       setState(() => _error = switch (e.code) {
@@ -107,6 +132,45 @@ class _SignupScreenState extends State<SignupScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _pickBirth() async {
+    final now = DateTime.now();
+    final maxDate = DateTime(now.year - 16, now.month, now.day);
+    var initial = _birth ?? DateTime(now.year - 18, now.month, now.day);
+    if (initial.isAfter(maxDate)) initial = maxDate;
+    var temp = initial;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: 320,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Row(children: [
+                const Expanded(child: Text('تاريخ الميلاد', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16))),
+                TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تأكيد')),
+              ]),
+            ),
+            Expanded(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: CupertinoDatePicker(
+                  mode: CupertinoDatePickerMode.date,
+                  initialDateTime: initial,
+                  minimumDate: DateTime(1940),
+                  maximumDate: maxDate,
+                  dateOrder: DatePickerDateOrder.dmy,
+                  onDateTimeChanged: (d) => temp = d,
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (ok == true) setState(() => _birth = DateTime(temp.year, temp.month, temp.day));
   }
 
   Widget _choice(String label, String value, String group, IconData icon, ValueChanged<String> onTap) {
@@ -189,16 +253,7 @@ class _SignupScreenState extends State<SignupScreen> {
           ]),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            onPressed: () async {
-              final now = DateTime.now();
-              final d = await showDatePicker(
-                context: context,
-                initialDate: _birth ?? DateTime(now.year - 18),
-                firstDate: DateTime(1940),
-                lastDate: DateTime(now.year - 16, now.month, now.day),
-              );
-              if (d != null) setState(() => _birth = d);
-            },
+            onPressed: _pickBirth,
             icon: const Icon(Icons.cake_outlined),
             label: Text(_birth == null ? 'تاريخ الميلاد' : '${_birth!.year}/${_birth!.month}/${_birth!.day}'),
             style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
