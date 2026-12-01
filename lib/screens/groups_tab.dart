@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../services/api_functions.dart';
 import '../services/groups_service.dart';
+import '../services/course_extras_service.dart';
 import '../data/categories_tree.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
@@ -97,16 +98,67 @@ class _GroupsTabState extends State<GroupsTab> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اختر قسم المجموعة')));
       return;
     }
+    // بند 8: أول مجموعة أسبوع مجاني (بدون planId)، وبعدها إنشاء المجموعة يتطلب اختيار شريحة تُدفع مقدمًا من المحفظة
+    String? planId;
+    try {
+      final pricing = await CourseExtrasService.instance.getGroupPricing();
+      if (pricing != null) {
+        final p = pricing['pricing'];
+        final tiers = (p is Map && p['tiers'] is List) ? p['tiers'] as List : const [];
+        final trialUsed = pricing['trialUsed'] == true;
+        final activeGroups = (pricing['activeGroups'] is num) ? (pricing['activeGroups'] as num).toInt() : 0;
+        final discountPct = (pricing['nextGroupDiscountPct'] is num) ? (pricing['nextGroupDiscountPct'] as num).toInt() : 0;
+        if ((trialUsed || activeGroups > 0) && tiers.isNotEmpty) {
+          final picked = await _pickPlan(tiers, discountPct);
+          if (picked == null) return; // ألغى اختيار الشريحة
+          planId = picked;
+        }
+      }
+    } catch (_) {}
     try {
       final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('createGroup')
-          .call<Map<String, dynamic>>({'name': nameC.text.trim(), 'description': descC.text.trim(), ...choice.toFields()});
+          .call<Map<String, dynamic>>({'name': nameC.text.trim(), 'description': descC.text.trim(), ...choice.toFields(), if (planId != null) 'planId': planId});
       final id = (r.data['groupId'] ?? '').toString();
       if (mounted && id.isNotEmpty) context.push('/group/$id');
     } catch (e) {
       if (mounted && await showIdentityRequiredIfNeeded(context, e)) return;
+      // أخطاء السيرفر (رصيد غير كافٍ / شريحة مطلوبة) تُعرض رسالتها كما هي
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
     }
+  }
+
+  Future<String?> _pickPlan(List tiers, int discountPct) async {
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('اختر شريحة الاشتراك'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Text('إنشاء المجموعة باشتراك شهري يُدفع مقدمًا من محفظتك.${discountPct > 0 ? ' خصم تعدد المجموعات الحالي: $discountPct%' : ''}', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+              const SizedBox(height: 8),
+              for (final t in tiers.whereType<Map>())
+                Builder(builder: (_) {
+                  final price = (t['price'] is num) ? (t['price'] as num) : 0;
+                  final finalPrice = discountPct > 0 ? (price * (100 - discountPct) / 100) : price;
+                  final priceLabel = finalPrice % 1 == 0 ? finalPrice.toStringAsFixed(0) : finalPrice.toStringAsFixed(2);
+                  return Card(
+                    child: ListTile(
+                      title: Text('$priceLabel جنيه / شهر', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: Text('${t['students'] ?? ''} طالب • ${t['gb'] ?? ''} جيجا تخزين'),
+                      onTap: () => Navigator.pop(ctx, (t['id'] ?? '').toString()),
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء'))],
+      ),
+    );
   }
 
   Future<void> _respond(String inviteId, bool accept) async {
