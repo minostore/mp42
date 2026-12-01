@@ -2,7 +2,6 @@ import '../widgets/smart_image.dart';
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:ota_update/ota_update.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/app_update_service.dart';
@@ -35,14 +34,6 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
   int _progress = 0;
   String? _error;
   bool _installing = false;
-  StreamSubscription<OtaEvent>? _sub;
-
-  @override
-  void dispose() {
-    _sub?.cancel();
-    super.dispose();
-  }
-
   /// التنزيل يتم خارج التطبيق (المتصفح/مدير التنزيلات) بدل إضافة ota_update التي تسببت في توقف التطبيق عند تسليم التثبيت.
   Future<void> _start() async {
     setState(() { _busy = true; _installing = false; _progress = 0; _error = null; });
@@ -86,7 +77,6 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
     final u = widget.update;
     final mandatory = u.mandatory;
     final hasImage = u.imageUrl.isNotEmpty;
-    final height = MediaQuery.of(context).size.height;
     return PopScope(
       canPop: !mandatory,
       child: Directionality(
@@ -147,16 +137,6 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
                     const SizedBox(height: 6),
                     Text('الإصدار ${u.versionName}${_size(u.apkSize).isEmpty ? '' : ' • ${_size(u.apkSize)}'}',
                         style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700)),
-                    if (u.description.trim().isNotEmpty) ...[
-                      const SizedBox(height: 14),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: height * .26),
-                        child: SingleChildScrollView(
-                          child: Text(u.description.trim(),
-                              style: const TextStyle(height: 1.8, color: Colors.white, fontSize: 15)),
-                        ),
-                      ),
-                    ],
                     if (mandatory) ...[
                       const SizedBox(height: 12),
                       const Text('يجب تحديث التطبيق للمتابعة.',

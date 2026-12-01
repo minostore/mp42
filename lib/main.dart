@@ -13,6 +13,7 @@ import 'widgets/update_gate.dart';
 import 'services/notification_service.dart';
 import 'services/firebase_bootstrap.dart';
 import 'services/error_center.dart';
+import 'services/storage_janitor.dart';
 
 
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -68,6 +69,8 @@ class _MasarAppState extends State<MasarApp> {
       if (!mounted) return;
       try { deepLinkService.init(router); } catch (_) {}
       screenProtection.init().catchError((_) {});
+      // صيانة التخزين: حذف APK التحديثات القديمة وسقف الكاش وتنظيف التسجيلات العالقة — لا تؤخر الإقلاع
+      StorageJanitor.run().catchError((_) {});
       // Firebase Messaging must not be touched until the Firebase bootstrap
       // controller reports that native Firebase is ready.
       _initMessagingSafely();
