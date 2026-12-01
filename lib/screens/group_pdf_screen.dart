@@ -10,6 +10,7 @@ import '../services/screen_protection_service.dart';
 import '../theme/app_theme.dart';
 import '../services/error_center.dart';
 import '../widgets/moving_watermark.dart';
+import '../widgets/server_watermark.dart';
 
 enum _Tool { browse, pen, highlight, eraser, text }
 
@@ -168,6 +169,8 @@ class _GroupPdfScreenState extends State<GroupPdfScreen> {
                               tool: _tool,
                               color: _color,
                               watermark: _media?.watermarkText ?? '',
+                              wmName: _media?.name ?? '',
+                              wmPublicId: _media?.publicId ?? '',
                               zoom: _zoom,
                             ),
                           ),
@@ -299,8 +302,10 @@ class _PdfPageView extends StatefulWidget {
   final _Tool tool;
   final Color color;
   final String watermark;
+  final String wmName;
+  final String wmPublicId;
   final double zoom;
-  const _PdfPageView({super.key, required this.doc, required this.pageNumber, required this.state, required this.tool, required this.color, required this.watermark, this.zoom = 1.0});
+  const _PdfPageView({super.key, required this.doc, required this.pageNumber, required this.state, required this.tool, required this.color, required this.watermark, this.wmName = '', this.wmPublicId = '', this.zoom = 1.0});
 
   @override
   State<_PdfPageView> createState() => _PdfPageViewState();
@@ -447,7 +452,8 @@ class _PdfPageViewState extends State<_PdfPageView> {
                     ),
                   ),
                   // علامة مائية ثابتة على كل صفحة: الاسم + الرقم التعريفي + الهاتف + البريد، وأيقونة فهمت أعلى الصفحة
-                  Positioned.fill(child: TiledWatermark(nameAndId: widget.watermark)),
+                  // العلامة المائية الخادمية (بند 11) فوق صفحات الـPDF
+                  Positioned.fill(child: ServerWatermark(name: widget.wmName, publicId: widget.wmPublicId)),
                   const Positioned(top: 8, right: 10, child: FahmtLogoBadge(size: 28)),
                 ],
               ),

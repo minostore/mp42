@@ -3,6 +3,7 @@ import '../widgets/post_session_prompt.dart';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/pip_service.dart';
@@ -10,8 +11,10 @@ import 'package:video_player/video_player.dart';
 
 import '../services/groups_service.dart';
 import '../services/screen_protection_service.dart';
+import '../services/download_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/moving_watermark.dart';
+import '../widgets/server_watermark.dart';
 
 /// مشغل فيديو/تسجيل جلسة داخل التطبيق: رابط مؤقت من الخادم + علامة مائية متحركة (IP + الهاتف + البريد)
 /// + منع التصوير + نفس إضافات مشغل الكورسات (الصوت، سرعة التشغيل، الشاشة بالعرض).
@@ -38,6 +41,38 @@ class _GroupVideoScreenState extends State<GroupVideoScreen> {
   Timer? _hideTimer;
   List<Map<String, dynamic>> _chatLog = const [];
   bool _endShown = false;
+  bool _downloading = false;
+  double _dlProgress = 0;
+
+  // بند 7: تنزيل فيديوهات المجموعة للمشاهدة أوفلاين (تسجيلات الجلسات الإدارية لا تُنزَّل)
+  Future<void> _downloadVideo() async {
+    final m = _media;
+    if (_downloading || m == null) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    if (uid.isEmpty) return;
+    setState(() {
+      _downloading = true;
+      _dlProgress = 0;
+    });
+    try {
+      await DownloadService.instance.download(
+        uid: uid,
+        key: DownloadService.keyForGroup(widget.groupId, widget.itemId),
+        kind: 'group',
+        refId: widget.groupId,
+        title: widget.title,
+        url: m.url,
+        onProgress: (p) {
+          if (mounted) setState(() => _dlProgress = p);
+        },
+      );
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم التنزيل — ستجده في «التحميلات» بالقائمة الجانبية')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر التنزيل. تحقق من الإنترنت وحاول مرة أخرى')));
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
 
   Future<void> _showEndPrompt() async {
     if (_fullscreen) await _toggleFullscreen();
@@ -277,6 +312,13 @@ class _GroupVideoScreenState extends State<GroupVideoScreen> {
               }, size: 24),
               Expanded(child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
               if (_chatLog.isNotEmpty) _icon(Icons.chat_bubble_outline, _showChatLog, size: 22, tooltip: 'شات الجلسة'),
+              if (widget.kind == 'videos')
+                _downloading
+                    ? const Padding(
+                        padding: EdgeInsets.all(10),
+                        child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                      )
+                    : _icon(Icons.download_for_offline_outlined, _downloadVideo, size: 24, tooltip: 'تنزيل للمشاهدة أوفلاين'),
               _icon(_volume == 0 ? Icons.volume_off : Icons.volume_up, _showVolumeSheet, size: 22, tooltip: 'الصوت'),
               TextButton(
                 onPressed: () {
@@ -327,8 +369,8 @@ class _GroupVideoScreenState extends State<GroupVideoScreen> {
         onTap: _onVideoTap,
         child: AspectRatio(aspectRatio: c.value.aspectRatio, child: VideoPlayer(c)),
       ),
-      // علامة مائية متحركة: IP + الهاتف + البريد (+ الاسم/المعرّف من الخادم)
-      Positioned.fill(child: MovingWatermark(extra: _media?.watermarkText ?? '')),
+      // العلامة المائية الخادمية (بند 11): 4 نصوص متحركة بحدّ أسود فوق الفيديو
+      Positioned.fill(child: ServerWatermark(name: _media?.name ?? '', publicId: _media?.publicId ?? '')),
       _controls(c),
       // أيقونة فهمت أعلى الفيديو على اليمين
       const Positioned(top: 8, right: 10, child: FahmtLogoBadge(size: 30)),

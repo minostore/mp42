@@ -23,6 +23,10 @@ import 'screens/group_pdf_screen.dart';
 import 'screens/group_video_screen.dart';
 import 'screens/group_quiz_screen.dart';
 import 'screens/group_manage.dart';
+import 'screens/course_quiz_screen.dart';
+import 'screens/course_file_screen.dart';
+import 'screens/downloads_screen.dart';
+import 'screens/local_video_screen.dart';
 import 'screens/create_course_screen.dart';
 import 'screens/add_work_screen.dart';
 import 'screens/signup_screen.dart';
@@ -95,6 +99,24 @@ GoRouter buildRouter() {
       GoRoute(path: '/account', builder: (context, state) => Scaffold(appBar: AppBar(title: const Text('حسابي')), body: const AccountTab())),
       GoRoute(path: '/favorites', builder: (context, state) => const FavoritesTab()),
       GoRoute(path: '/certificates', builder: (context, state) => const CertificatesScreen()),
+      GoRoute(path: '/downloads', builder: (context, state) => const DownloadsScreen()),
+      GoRoute(
+        path: '/downloads/play',
+        builder: (context, state) => LocalVideoScreen(
+          title: state.uri.queryParameters['title'] ?? 'فيديو',
+          filePath: state.uri.queryParameters['path'] ?? '',
+        ),
+      ),
+      GoRoute(path: '/course/:courseId/quiz/:qid', builder: (context, state) => CourseQuizScreen(courseId: state.pathParameters['courseId']!, quizId: state.pathParameters['qid']!)),
+      GoRoute(
+        path: '/course/:courseId/file/:fid',
+        builder: (context, state) => CourseFileScreen(
+          courseId: state.pathParameters['courseId']!,
+          fileId: state.pathParameters['fid']!,
+          title: state.uri.queryParameters['title'] ?? 'ملف',
+          canDownload: state.uri.queryParameters['dl'] == '1',
+        ),
+      ),
       GoRoute(path: '/', builder: (context, state) => const SplashScreen()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(path: '/courses/new', builder: (context, state) => const CreateCourseScreen()),

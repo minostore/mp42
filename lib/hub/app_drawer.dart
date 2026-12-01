@@ -75,6 +75,7 @@ class AppDrawer extends StatelessWidget {
               web(Icons.account_balance_wallet_outlined, 'المحفظة', '/wallet'),
               item(Icons.groups_outlined, 'المجموعات', '/groups'),
               item(Icons.favorite_border, 'المفضلة', '/favorites'),
+              item(Icons.download_for_offline_outlined, 'التحميلات', '/downloads'),
               item(Icons.workspace_premium_outlined, 'شهاداتي', '/certificates'),
               item(Icons.notifications_none, 'الإشعارات', '/notifications'),
               if (isMufhem) item(Icons.bolt, 'عروضي', '/offers/mine'),

@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../services/firestore_service.dart';
+import '../services/course_extras_service.dart';
 import '../models/course.dart';
 import '../models/lesson.dart';
 import '../models/user_profile.dart';
@@ -198,6 +199,8 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                               );
                             },
                           ),
+                          if (purchased) _CourseQuizzesSection(courseId: widget.courseId),
+                          if (purchased) _CourseFilesSection(courseId: widget.courseId),
                           const SizedBox(height: 90),
                         ],
                       ),
@@ -231,6 +234,81 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+/// اختبارات الكورس (نصفي/نهائي) مع حالة الطالب — بند 12.
+class _CourseQuizzesSection extends StatelessWidget {
+  final String courseId;
+  const _CourseQuizzesSection({required this.courseId});
+
+  String _fmtDate(int ms) {
+    if (ms <= 0) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    return '${d.year}/${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<CourseQuizzesResult>(
+      future: CourseExtrasService.instance.getCourseQuizzes(courseId),
+      builder: (context, s) {
+        final r = s.data;
+        if (r == null || r.items.isEmpty) return const SizedBox.shrink();
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const SizedBox(height: 20),
+          Text('الاختبارات', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: 16.5)),
+          for (final q in r.items)
+            Card(
+              child: ListTile(
+                leading: Icon(q.placement == 'final' ? Icons.workspace_premium_outlined : Icons.quiz_outlined, color: AppColors.primaryDark),
+                title: Text('${q.title}${q.placement == 'final' ? ' (نهائي)' : ''}', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  q.state.passed
+                      ? 'نجحت بنسبة ${q.state.bestPercent.toStringAsFixed(0)}%'
+                      : q.state.lockedUntilMs > DateTime.now().millisecondsSinceEpoch
+                          ? 'مقفل حتى ${_fmtDate(q.state.lockedUntilMs)}'
+                          : '${q.questionCount} سؤال • النجاح من ${q.passPercent.toStringAsFixed(0)}% • المحاولات: ${q.state.remainingAttempts}',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                trailing: Icon(q.state.passed ? Icons.check_circle : Icons.chevron_left, color: q.state.passed ? Colors.green : AppColors.muted, size: 20),
+                onTap: () => context.push('/course/$courseId/quiz/${q.id}'),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+/// ملفات الكورس القابلة للعرض (PDF) — بند 12.
+class _CourseFilesSection extends StatelessWidget {
+  final String courseId;
+  const _CourseFilesSection({required this.courseId});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<({List<CourseFileItem> items, bool canDownload})>(
+      future: CourseExtrasService.instance.listCourseFiles(courseId),
+      builder: (context, s) {
+        final r = s.data;
+        if (r == null || r.items.isEmpty) return const SizedBox.shrink();
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const SizedBox(height: 20),
+          Text('ملفات الكورس', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: 16.5)),
+          for (final f in r.items)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.picture_as_pdf_outlined, color: AppColors.primaryDark),
+                title: Text(f.title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                subtitle: f.sizeLabel.isEmpty ? null : Text(f.sizeLabel, style: const TextStyle(fontSize: 11.5)),
+                trailing: const Icon(Icons.chevron_left, size: 20, color: AppColors.muted),
+                onTap: () => context.push('/course/$courseId/file/${f.id}?title=${Uri.encodeComponent(f.title)}&dl=${r.canDownload ? 1 : 0}'),
+              ),
+            ),
+        ]);
+      },
     );
   }
 }

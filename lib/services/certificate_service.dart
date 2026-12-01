@@ -30,6 +30,10 @@ class Certificate {
   final int completedAtMs;
   final String signatureUrl;
   final String sealUrl;
+  /// نتيجة الاختبار النهائي (الشهادات القديمة قبل الاختبارات: null).
+  final int? examPercent;
+  final int? examAttempt;
+  final int? examPassPercent;
 
   const Certificate({
     required this.certNo,
@@ -46,6 +50,9 @@ class Certificate {
     required this.completedAtMs,
     required this.signatureUrl,
     required this.sealUrl,
+    this.examPercent,
+    this.examAttempt,
+    this.examPassPercent,
   });
 
   static num _n(dynamic v) => v is num ? v : (num.tryParse('$v') ?? 0);
@@ -66,6 +73,9 @@ class Certificate {
         completedAtMs: _n(m['completedAtMs']).toInt(),
         signatureUrl: _s(m['signatureUrl']),
         sealUrl: _s(m['sealUrl']),
+        examPercent: m['examPercent'] is num ? (m['examPercent'] as num).toInt() : null,
+        examAttempt: m['examAttempt'] is num ? (m['examAttempt'] as num).toInt() : null,
+        examPassPercent: m['examPassPercent'] is num ? (m['examPassPercent'] as num).toInt() : null,
       );
 
   String get verifyUrl => 'https://www.fahemt.online/verify-certificate?certNo=${Uri.encodeQueryComponent(certNo)}';
@@ -77,15 +87,18 @@ class CertificateService {
 
   static const _site = 'https://www.fahemt.online';
 
-  /// يسجّل إتمام درس؛ لو اكتمل الكورس يرجع certNo للشهادة المُصدَرة تلقائيًا من السيرفر، وإلا null.
-  /// (للمشترك فقط؛ أي فشل يُتجاهل بهدوء حتى لا يعطّل المشاهدة.)
-  Future<String?> reportLessonProgress({required String courseId, required String lessonId}) async {
+  /// يسجّل إتمام درس. يرجع بيانات الرد كاملة:
+  /// {certificateId?} عند إصدار الشهادة تلقائيًا، أو {finalExamRequired:true, finalQuizId, finalExamPassPercent}
+  /// عند اكتمال الدروس وبقاء الاختبار النهائي. أي فشل شبكة يُتجاهل بهدوء (null)،
+  /// لكن رفض السيرفر (failed-precondition مثل اختبار نصفي غير مُجتاز) يُرمى ليُعرَض للمستخدم.
+  Future<Map<String, dynamic>?> reportLessonProgress({required String courseId, required String lessonId}) async {
     try {
       final res = await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('reportLessonProgress')
           .call<Map<String, dynamic>>({'courseId': courseId, 'lessonId': lessonId, 'completed': true});
-      final id = res.data['certificateId'];
-      return (id == null || id.toString().isEmpty) ? null : id.toString();
+      return res.data;
+    } on FirebaseFunctionsException {
+      rethrow;
     } catch (_) {
       return null;
     }
@@ -166,6 +179,11 @@ class CertificateService {
     text(dur, y, 56);
     y += 90;
     text('تاريخ الإصدار: ${_date(c.issuedAtMs)}', y, 56);
+    if (c.examPercent != null) {
+      y += 90;
+      final att = c.examAttempt != null ? ' · المحاولة ${c.examAttempt}' : '';
+      text('نتيجة الاختبار النهائي: ${c.examPercent}%$att', y, 56);
+    }
     if (c.instructorName.isNotEmpty) {
       y += 90;
       text('المُفهم: ${c.instructorName}', y, 56);
