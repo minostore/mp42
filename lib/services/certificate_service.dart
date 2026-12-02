@@ -167,7 +167,7 @@ class CertificateService {
   Future<Uint8List> renderPng(Certificate c) async {
     const w = 3508.0, h = 2480.0;
     const cx = w / 2;
-    final results = await Future.wait([_loadAssetImage('assets/images/logo.png'), _loadImage(c.signatureUrl), _loadImage(c.sealUrl)]);
+    final results = await Future.wait([_loadAssetImage('assets/images/logo_cert.png'), _loadImage(c.signatureUrl), _loadImage(c.sealUrl)]);
     final logo = results[0], sig = results[1], seal = results[2];
     final rec = ui.PictureRecorder();
     final canvas = Canvas(rec, const Rect.fromLTWH(0, 0, w, h));
@@ -183,8 +183,7 @@ class CertificateService {
         Rect.fromLTWH(0, 0, logo.width.toDouble(), logo.height.toDouble()),
         Rect.fromLTWH((w - 1500) / 2, (h - logo.height * s) / 2, 1500, logo.height * s),
         Paint()
-          ..color = Colors.white.withOpacity(0.05) // العلامة المائية باهتة 5% مثل نسخة الموقع
-          ..blendMode = BlendMode.modulate
+          ..colorFilter = const ColorFilter.mode(Color.fromRGBO(255, 255, 255, 0.05), BlendMode.modulate) // علامة مائية 5% مثل الموقع
           ..filterQuality = FilterQuality.high,
       );
       canvas.restore();
@@ -200,7 +199,7 @@ class CertificateService {
     // نصوص: y هو خط الأساس (مثل canvas.fillText على الويب)، والنص متمركز دائمًا
     void text(String s, double y, TextStyle style, {TextDirection dir = TextDirection.rtl, double maxW = w}) {
       final tp = TextPainter(text: TextSpan(text: s, style: style), textDirection: dir, textAlign: TextAlign.center, maxLines: 3, ellipsis: '…')
-        ..layout(maxWidth: maxW);
+        ..layout(minWidth: maxW, maxWidth: maxW);
       tp.paint(canvas, Offset((w - maxW) / 2, y - tp.height * 0.82));
     }
 
@@ -226,8 +225,10 @@ class CertificateService {
     text('This is to certify that', 1018, _en(38, FontWeight.w500, _mutedC), dir: TextDirection.ltr);
 
     // اسم المتعلم (الأكبر)
-    final namePx = _fit(c.learnerName, 210, 110, 2700, (px) => _ar(px, FontWeight.w900, _inkC));
-    text(c.learnerName, 1205, _ar(namePx, FontWeight.w900, _inkC));
+    // أسماء لاتينية كلها حروف صغيرة/كبيرة: نكتب أول حرف من كل كلمة كبير
+    final learner = RegExp(r'^[A-Za-z\s.\-]+$').hasMatch(c.learnerName) ? c.learnerName.split(RegExp(r'\s+')).map((x) => x.isEmpty ? x : x[0].toUpperCase() + x.substring(1).toLowerCase()).join(' ') : c.learnerName;
+    final namePx = _fit(learner, 210, 110, 2700, (px) => _ar(px, FontWeight.w900, _inkC));
+    text(learner, 1205, _ar(namePx, FontWeight.w900, _inkC));
     canvas.drawLine(const Offset(cx - 1000, 1290), const Offset(cx + 1000, 1290), Paint()..color = _brand.withOpacity(0.6)..strokeWidth = 4);
 
     text('قد أتمّ بنجاح كورس', 1385, _ar(62, FontWeight.w600, _mutedC));
