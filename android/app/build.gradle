@@ -29,11 +29,11 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace "com.Fahmani"
+    namespace "com.fahemt"
     compileSdk 35
 
     defaultConfig {
-        applicationId "com.Fahmani"
+        applicationId "com.fahemt"
         minSdk 26
         targetSdk 35
         // يأخذ الرقم من --build-number / --build-name (أو من pubspec.yaml)
