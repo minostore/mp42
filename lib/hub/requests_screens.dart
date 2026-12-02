@@ -335,12 +335,40 @@ class RequestDetailScreen extends StatelessWidget {
         ]),
       );
 
+  Future<Map<String, num>> _commission() async {
+    try {
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('getPlatformCommission').call<dynamic>();
+      final d = Map<String, dynamic>.from(r.data as Map);
+      return {'teacherPct': (d['teacherPct'] as num?) ?? 10, 'studentPct': (d['studentPct'] as num?) ?? 10};
+    } catch (_) {
+      return {'teacherPct': 10, 'studentPct': 10};
+    }
+  }
+
+  String _n(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
+
   Future<void> _payOffer(BuildContext context, String offerId, Map<String, dynamic> o) async {
+    final price = (o['amount'] is num) ? (o['amount'] as num) : 0;
+    final c = await _commission();
+    if (!context.mounted) return;
+    final studentPct = c['studentPct']!;
+    final fee = price * studentPct / 100;
+    final total = price + fee;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('تأكيد الدفع'),
-        content: const Text('سيتم خصم سعر الاستفهام من محفظتك (80% للمفهم و20% للمنصة). هل تريد المتابعة؟'),
+        content: price > 0
+            ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('سعر الاستفهام: ${_n(price)} ج.م'),
+                const SizedBox(height: 4),
+                Text('رسوم المنصة (${_n(studentPct)}%): ${_n(fee)} ج.م'),
+                const Divider(),
+                Text('الإجمالي: ${_n(total)} ج.م', style: const TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                const Text('سيتم خصم الإجمالي من محفظتك. هل تريد المتابعة؟'),
+              ])
+            : const Text('سيتم خصم سعر الاستفهام ورسوم المنصة من محفظتك. هل تريد المتابعة؟'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('ادفع الآن')),
@@ -349,8 +377,11 @@ class RequestDetailScreen extends StatelessWidget {
     );
     if (ok != true || !context.mounted) return;
     try {
-      await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('payIstifham').call<Map<String, dynamic>>({'requestId': requestId, 'offerId': offerId});
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الدفع وتأكيد الجلسة')));
+      final res = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('payIstifham').call<Map<String, dynamic>>({'requestId': requestId, 'offerId': offerId});
+      final charged = res.data['totalCharged'];
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(charged is num ? 'تم الدفع وتأكيد الجلسة. المبلغ المخصوم: ${_n(charged)} ج.م (شامل رسوم المنصة)' : 'تم الدفع وتأكيد الجلسة')));
+      }
     } on FirebaseFunctionsException catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'تعذر الدفع'), action: SnackBarAction(label: 'شحن المحفظة', onPressed: () => openWebPage(context, '/wallet', inApp: false))));
@@ -376,7 +407,7 @@ class RequestDetailScreen extends StatelessWidget {
           const SizedBox(height: 10),
           ElevatedButton(
             onPressed: () => _payOffer(context, offerId, o),
-            child: Text('قبول العرض والدفع من المحفظة${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${o['amount']} ج.م)' : ''}'),
+            child: Text('قبول العرض والدفع من المحفظة${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${o['amount']} ج.م + رسوم)' : ''}'),
           ),
         ]),
       ),
@@ -574,7 +605,7 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         const SizedBox(height: 12),
         TextField(controller: _goal, maxLines: 3, decoration: const InputDecoration(labelText: 'الهدف المرجو تحقيقه')),
         const SizedBox(height: 12),
-        TextField(controller: _price, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر الذي ستدفعه (ج.م) — لا يقل عن 50', helperText: '80% للمفهم و20% للمنصة')),
+        TextField(controller: _price, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر الذي ستدفعه (ج.م) — لا يقل عن 50', helperText: 'تُضاف رسوم المنصة فوق هذا السعر عند الدفع')),
         const SizedBox(height: 12),
         CategoryPicker(value: _choice, onChanged: (c) => setState(() => _choice = c)),
         const Text('الموعد المقترح للمحاضرة', style: TextStyle(fontWeight: FontWeight.w800)),

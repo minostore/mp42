@@ -306,6 +306,19 @@ class CertificateService {
         Paint()..filterQuality = FilterQuality.high,
       );
     }
+    else if (c.instructorName.trim().isNotEmpty) {
+      // لا توجد صورة توقيع: نكتب اسم المفهم بخط توقيع (Dancing Script للإنجليزي، Aref Ruqaa للعربي)
+      final name = c.instructorName.trim();
+      final isAr = RegExp(r'[\u0600-\u06FF]').hasMatch(name);
+      final fam = isAr ? 'ArefRuqaaCert' : 'DancingCert';
+      var px = isAr ? 84.0 : 100.0;
+      while (px > 40) {
+        final tp = TextPainter(text: TextSpan(text: name, style: TextStyle(fontFamily: fam, fontSize: px)), textDirection: isAr ? TextDirection.rtl : TextDirection.ltr)..layout();
+        if (tp.width <= 380) break;
+        px -= 4;
+      }
+      _centeredAt(canvas, name, sx + 150, 2150, TextStyle(fontFamily: fam, fontSize: px, color: _brandDark, height: 1.15), dir: isAr ? TextDirection.rtl : TextDirection.ltr);
+    }
     canvas.drawLine(const Offset(sx - 20, 2160), const Offset(sx + 320, 2160), Paint()..color = _mutedC..strokeWidth = 2);
     _centeredAt(canvas, 'توقيع المفهم', sx + 150, 2210, _ar(34, FontWeight.w600, _mutedC));
     _centeredAt(canvas, 'Instructor signature', sx + 150, 2250, _en(26, FontWeight.w500, _mutedC), dir: TextDirection.ltr);

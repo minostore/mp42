@@ -107,6 +107,36 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        // تثبيت تحديث APK تم تنزيله داخل التطبيق (بدون مكتبات خارجية)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fahmt/installer").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "install" -> {
+                    try {
+                        val path = call.argument<String>("path") ?: ""
+                        val f = File(path)
+                        if (!f.exists()) { result.success("missing"); return@setMethodCallHandler }
+                        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                            val i = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + packageName))
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(i)
+                            result.success("needPermission")
+                            return@setMethodCallHandler
+                        }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", f)
+                        val i = Intent(Intent.ACTION_VIEW)
+                        i.setDataAndType(uri, "application/vnd.android.package-archive")
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        result.success("started")
+                    } catch (e: Throwable) {
+                        result.error("INSTALL_FAILED", e.message, null)
+                    }
+                }
+                "canInstall" -> result.success(Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())
+                else -> result.notImplemented()
+            }
+        }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, audioProtectionChannelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "disableMicrophoneCapture", "blockAudioCapture" -> result.success(blockAudioCapture())
