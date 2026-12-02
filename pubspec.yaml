@@ -74,6 +74,12 @@ flutter:
           weight: 500
         - asset: assets/fonts/PlayfairDisplay-700.ttf
           weight: 700
+    - family: DancingCert
+      fonts:
+        - asset: assets/fonts/DancingScript.ttf
+    - family: ArefRuqaaCert
+      fonts:
+        - asset: assets/fonts/ArefRuqaa-400.ttf
 
 dependency_overrides:
   # 5.4.1 is broken for firebase_core 3.x; 5.4.2 is the fixed re-release.
