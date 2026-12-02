@@ -110,6 +110,8 @@ class MufhemProfileScreen extends StatelessWidget {
               ]),
             ),
             if ((m['specialization'] ?? '').toString().isNotEmpty) Center(child: Text(m['specialization'].toString(), style: const TextStyle(color: AppColors.muted))),
+            const SizedBox(height: 8),
+            _RatingSummary(rating: (m['rating'] is num) ? (m['rating'] as num).toDouble() : 0, count: (m['ratingCount'] is num) ? (m['ratingCount'] as num).toInt() : 0),
             if ((m['bio'] ?? '').toString().isNotEmpty) ...[
               const SizedBox(height: 14),
               Container(
@@ -382,6 +384,7 @@ class _PublicWorksCoursesState extends State<_PublicWorksCourses> {
         final d = snap.data!;
         final works = (d['works'] is List) ? (d['works'] as List).whereType<Map>().toList() : <Map>[];
         final courses = (d['courses'] is List) ? (d['courses'] as List).whereType<Map>().toList() : <Map>[];
+        final reviews = (d['reviews'] is List) ? (d['reviews'] as List).whereType<Map>().toList() : <Map>[];
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (works.isEmpty) const EmptyHint(icon: Icons.video_library_outlined, text: 'لا توجد أعمال منشورة بعد'),
           for (final w in works)
@@ -418,8 +421,72 @@ class _PublicWorksCoursesState extends State<_PublicWorksCourses> {
                 trailing: const Icon(Icons.chevron_left),
               ),
             ),
+          const SizedBox(height: 20),
+          const Text('تقييمات المستفهمين', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 8),
+          if (reviews.isEmpty) const EmptyHint(icon: Icons.star_border_rounded, text: 'لا توجد تقييمات بعد'),
+          for (final r in reviews) _ReviewTile(review: r),
         ]);
       },
+    );
+  }
+}
+
+/// ملخص التقييم بالنجوم تحت اسم المفهم.
+class _RatingSummary extends StatelessWidget {
+  final double rating;
+  final int count;
+  const _RatingSummary({required this.rating, required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 1; i <= 5; i++)
+          Icon(
+            rating >= i - 0.25 ? Icons.star_rounded : (rating >= i - 0.75 ? Icons.star_half_rounded : Icons.star_border_rounded),
+            color: AppColors.gold,
+            size: 20,
+          ),
+        const SizedBox(width: 6),
+        Text(
+          count > 0 ? '${rating.toStringAsFixed(1)} ($count تقييم)' : 'لا تقييمات بعد',
+          style: const TextStyle(color: AppColors.muted, fontSize: 12.5, fontWeight: FontWeight.w700),
+        ),
+      ],
+    );
+  }
+}
+
+/// بطاقة تقييم واحد من مستفهم (نجوم + تعليق + تاريخ).
+class _ReviewTile extends StatelessWidget {
+  final Map review;
+  const _ReviewTile({required this.review});
+
+  @override
+  Widget build(BuildContext context) {
+    final rating = (review['rating'] is num) ? (review['rating'] as num).toInt() : 0;
+    final comment = (review['comment'] ?? '').toString();
+    final created = DateTime.tryParse((review['createdAt'] ?? '').toString());
+    final date = created == null ? '' : '${created.year}/${created.month.toString().padLeft(2, '0')}/${created.day.toString().padLeft(2, '0')}';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            for (var i = 1; i <= 5; i++)
+              Icon(i <= rating ? Icons.star_rounded : Icons.star_border_rounded, color: AppColors.gold, size: 17),
+            const Spacer(),
+            if (date.isNotEmpty) Text(date, style: const TextStyle(color: AppColors.muted, fontSize: 11)),
+          ]),
+          if (comment.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(comment, style: const TextStyle(fontSize: 13, height: 1.6)),
+          ] else
+            const Padding(padding: EdgeInsets.only(top: 6), child: Text('تقييم بدون تعليق', style: TextStyle(color: AppColors.muted, fontSize: 12))),
+        ]),
+      ),
     );
   }
 }

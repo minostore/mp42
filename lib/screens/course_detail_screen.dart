@@ -137,7 +137,11 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                 if (teacher == null) return const SizedBox.shrink();
                                 return Card(
                                   margin: EdgeInsets.zero,
-                                  child: Padding(
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    // فتح ملف المفهم (كورساته وأعماله وتقييماته) من صفحة الكورس
+                                    onTap: () => context.push('/mufhems/${course.instructorId}'),
+                                    child: Padding(
                                     padding: const EdgeInsets.all(14),
                                     child: Row(children: [
                                       CircleAvatar(radius: 28, backgroundImage: teacher.photoUrl.isNotEmpty ? smartImageProvider(teacher.photoUrl) : null, child: teacher.photoUrl.isEmpty ? Text(teacher.name.isNotEmpty ? teacher.name[0] : 'م') : null),
@@ -152,14 +156,19 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                           builder: (_, fs) => Text('${fs.data?.docs.length ?? 0} متابع  •  تقييم ${teacher.rating.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
                                         ),
                                       ])),
-                                      FilledButton.tonal(onPressed: () async {
-                                        final me = FirebaseAuth.instance.currentUser;
-                                        if (me == null || me.uid == course.instructorId) return;
-                                        final ref = FirebaseFirestore.instance.collection('users').doc(course.instructorId).collection('followers').doc(me.uid);
-                                        if (_following) { await ref.delete(); } else { await ref.set({'uid': me.uid, 'createdAt': FieldValue.serverTimestamp()}); }
-                                        if (mounted) setState(() => _following = !_following);
-                                      }, child: Text(_following ? 'متابَع' : 'متابعة')),
+                                      Column(mainAxisSize: MainAxisSize.min, children: [
+                                        FilledButton.tonal(onPressed: () async {
+                                          final me = FirebaseAuth.instance.currentUser;
+                                          if (me == null || me.uid == course.instructorId) return;
+                                          final ref = FirebaseFirestore.instance.collection('users').doc(course.instructorId).collection('followers').doc(me.uid);
+                                          if (_following) { await ref.delete(); } else { await ref.set({'uid': me.uid, 'createdAt': FieldValue.serverTimestamp()}); }
+                                          if (mounted) setState(() => _following = !_following);
+                                        }, child: Text(_following ? 'متابَع' : 'متابعة')),
+                                        const SizedBox(height: 4),
+                                        const Text('الملف الشخصي', style: TextStyle(fontSize: 10.5, color: AppColors.primaryDark, fontWeight: FontWeight.w700)),
+                                      ]),
                                     ]),
+                                  ),
                                   ),
                                 );
                               },

@@ -10,7 +10,10 @@ import 'theme/app_theme.dart';
 import 'services/deep_link_service.dart';
 import 'services/screen_protection_service.dart';
 import 'widgets/update_gate.dart';
+import 'widgets/mini_player_bar.dart';
 import 'services/notification_service.dart';
+import 'services/notification_router.dart';
+import 'services/connectivity_service.dart';
 import 'services/firebase_bootstrap.dart';
 import 'services/error_center.dart';
 import 'services/storage_janitor.dart';
@@ -36,6 +39,8 @@ Future<void> main() async {
     WidgetsFlutterBinding.ensureInitialized();
     ErrorCenter.instance.install();
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    // حالة الاتصال معروفة قبل أول شاشة: بدون إنترنت يفتح التطبيق على وضع الأوفلاين.
+    await ConnectivityService.instance.init();
 
     // The UI must never wait for Firebase. Start the Firebase connection in
     // the background and let the app open immediately.
@@ -98,26 +103,23 @@ class _MasarAppState extends State<MasarApp> {
       if (!mounted || !FirebaseBootstrap.instance.ready.value) return;
 
       try {
-        await NotificationService().init();
+        await NotificationService().init(router: router);
       } catch (_) {}
 
+      // الضغط على الإشعار يفتح الشاشة المعنيّة بالضبط (ديب لينك من بيانات الإشعار)
       try {
         FirebaseMessaging.onMessageOpenedApp.listen((message) {
           if (!mounted) return;
-          final requestId = message.data['requestId']?.toString();
-          if (requestId != null && requestId.isNotEmpty) {
-            router.push('/meeting/$requestId');
-          }
+          final route = NotificationRouter.routeFor(message.data);
+          if (route != null && route.isNotEmpty) router.push(route);
         });
       } catch (_) {}
 
       try {
         final message = await FirebaseMessaging.instance.getInitialMessage();
-        if (!mounted) return;
-        final requestId = message?.data['requestId']?.toString();
-        if (requestId != null && requestId.isNotEmpty) {
-          router.push('/meeting/$requestId');
-        }
+        if (!mounted || message == null) return;
+        final route = NotificationRouter.routeFor(message.data);
+        if (route != null && route.isNotEmpty) router.push(route);
       } catch (_) {}
     } catch (_) {
       // Messaging is optional during startup. It must never blank the app.
@@ -154,6 +156,8 @@ class _MasarAppState extends State<MasarApp> {
           child: Stack(
             children: [
               UpdateGate(child: SafeArea(top: false, left: false, right: false, child: child ?? const SizedBox())),
+              // المشغل المصغّر: يستمر فوق كل الشاشات بعد تصغير شاشة الدرس
+              const Positioned(left: 0, right: 0, bottom: 0, child: MiniPlayerBar()),
               // iOS-only in practice (Android never sets _blockContent since
               // FLAG_SECURE already blocks capture at the OS level). Covers
               // every screen — not just the player — the instant a

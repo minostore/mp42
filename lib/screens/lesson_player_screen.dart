@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/pip_service.dart';
+import '../services/player_service.dart';
 import '../services/certificate_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
@@ -53,6 +54,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   String? _videoUrl;
   bool _isPreview = false;
   bool _captionsEnabled = false;
+  String _lessonTitle = '';
+  bool _handedOff = false; // true عندما انتقل الـ controller للمشغل المصغّر
+  bool _popping = false; // يسمح للخروج بعد اكتمال التصغير
   bool _ccOn = false;
   bool _captionsLoading = false;
   List<_VttCue> _cues = const [];
@@ -123,6 +127,57 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     _load();
   }
 
+  // مستمعون مُسمّون حتى يمكن فصلهم عند تسليم الـ controller للمشغل المصغّر
+  void _cueListener() {
+    final c = _controller;
+    if (c != null) _updateCue(c);
+  }
+
+  void _endListener() {
+    final c = _controller;
+    if (c != null) _maybeShowEnd(c);
+  }
+
+  void _attachListeners(VideoPlayerController c) {
+    if (_isPreview) c.addListener(_enforcePreviewLimit);
+    c.addListener(_cueListener);
+    c.addListener(_endListener);
+  }
+
+  void _detachListeners(VideoPlayerController c) {
+    c.removeListener(_enforcePreviewLimit);
+    c.removeListener(_cueListener);
+    c.removeListener(_endListener);
+  }
+
+  /// رجوع = تصغير للمشغل المصغّر (لو يوجد فيديو جاهز)، وإلا خروج عادي.
+  void _minimizeAndPop() {
+    _minimize();
+    if (!mounted || _popping) return;
+    // نفعّل canPop أولًا وننتظر إعادة البناء حتى لا يُمنع الخروج اليدوي
+    setState(() => _popping = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.pop();
+    });
+  }
+
+  /// تصغير الدرس: يستمر الصوت ويظهر المشغل المصغّر فوق التطبيق.
+  void _minimize() {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    _progressTimer?.cancel();
+    _urlRefreshTimer?.cancel();
+    _detachListeners(c);
+    PlayerService.instance.minimize(
+      controller: c,
+      courseId: widget.courseId,
+      lessonId: widget.lessonId,
+      title: _lessonTitle,
+    );
+    _handedOff = true;
+    _controller = null;
+  }
+
   Future<void> _load() async {
     _progressTimer?.cancel();
     _urlRefreshTimer?.cancel();
@@ -136,6 +191,29 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         _error = null;
       });
     }
+
+    // عودة من المشغل المصغّر لنفس الدرس: نسترد الـ controller الجاهز بدون تحميل.
+    final adopted = PlayerService.instance.adopt(widget.courseId, widget.lessonId);
+    if (adopted != null && adopted.value.isInitialized) {
+      try {
+        final lessons = await _firestore.getLessons(widget.courseId);
+        for (final l in lessons) {
+          if (l.id == widget.lessonId) {
+            _isPreview = l.isPreview;
+            _captionsEnabled = l.captionsEnabled;
+            _lessonTitle = l.title;
+          }
+        }
+      } catch (_) {}
+      _controller = adopted;
+      _attachListeners(adopted);
+      await adopted.play();
+      if (mounted) setState(() => _loading = false);
+      _progressTimer = Timer.periodic(const Duration(seconds: 10), (_) { _saveProgress().catchError((_) {}); });
+      return;
+    }
+    // فتح درس آخر أثناء وجود مشغل مصغّر لدرس مختلف: نستبدله (سلوك المشغلات المعتاد).
+    if (PlayerService.instance.active) PlayerService.instance.close();
 
     try {
       String videoUrl;
@@ -161,6 +239,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           if (l.id == widget.lessonId) {
             _isPreview = l.isPreview;
             _captionsEnabled = l.captionsEnabled;
+            _lessonTitle = l.title;
           }
         }
       } catch (_) {}
@@ -177,12 +256,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       }
 
       await controller.setPlaybackSpeed(_speed);
-      if (_isPreview) {
-        controller.addListener(_enforcePreviewLimit);
-      }
-      controller.addListener(() => _updateCue(controller));
       // رسالة «استفهم الآن» + «الدرس التالي» بعد انتهاء أي درس (المعاينة أيضًا)
-      controller.addListener(() => _maybeShowEnd(controller));
+      _controller = controller;
+      _attachListeners(controller);
       await controller.play();
 
       if (!mounted) {
@@ -505,7 +581,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
               // الصف العلوي: رجوع + الصوت + السرعة
               Row(
                 children: [
-                  _overlayIcon(Icons.arrow_forward, () => context.pop(), size: 24),
+                  _overlayIcon(Icons.arrow_forward, _minimizeAndPop, size: 24),
                   const Spacer(),
                   if (_captionsEnabled)
                     _captionsLoading
@@ -627,7 +703,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           Positioned(
             top: 6,
             right: 6,
-            child: IconButton(icon: const Icon(Icons.arrow_forward, color: Colors.white), onPressed: () => context.pop()),
+            child: IconButton(icon: const Icon(Icons.arrow_forward, color: Colors.white), onPressed: _minimizeAndPop),
           ),
       ],
     );
@@ -637,10 +713,10 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   void dispose() {
     _hideTimer?.cancel();
     PipService.allow(false);
-    _saveProgress();
+    if (!_handedOff) _saveProgress();
     _progressTimer?.cancel();
     _urlRefreshTimer?.cancel();
-    _controller?.dispose();
+    if (!_handedOff) _controller?.dispose();
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -650,7 +726,14 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   Widget build(BuildContext context) {
     final c = _controller;
 
-    return Scaffold(
+    return PopScope(
+      canPop: _popping,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        // زر الرجوع بنظام أندرويد: صغّر بدل إيقاف الدرس
+        _minimizeAndPop();
+      },
+      child: Scaffold(
       backgroundColor: AppColors.ink,
       body: SafeArea(
         child: Column(
@@ -748,6 +831,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
               ),
           ],
         ),
+      ),
       ),
     );
   }
