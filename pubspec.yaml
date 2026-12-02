@@ -40,6 +40,7 @@ dependencies:
   file_picker: ^8.1.2   # اختيار PDF/صورة لمشاركتها في الميتنج
   excel: ^4.0.6         # قراءة ملف Excel فيه أرقام تعريفية لدعوة طلاب
   device_info_plus: ^10.1.2   # معمارية الجهاز لاختيار APK المناسب
+  connectivity_plus: ^6.0.5   # كشف انقطاع الإنترنت لوضع الأوفلاين
   pdf: ^3.10.8      # توليد شهادة PDF
   qr: ^3.0.1        # QR التحقق في الشهادة
   share_plus: ^10.0.0  # مشاركة PDF لأي تطبيق
@@ -55,6 +56,24 @@ flutter:
   assets:
     - assets/avatars/
     - assets/images/
+  fonts:
+    # خطوط الشهادة الرسمية (نفس خطوط نسخة الموقع بالضبط)
+    - family: CairoCert
+      fonts:
+        - asset: assets/fonts/Cairo-400.ttf
+          weight: 400
+        - asset: assets/fonts/Cairo-600.ttf
+          weight: 600
+        - asset: assets/fonts/Cairo-700.ttf
+          weight: 700
+        - asset: assets/fonts/Cairo-900.ttf
+          weight: 900
+    - family: PlayfairCert
+      fonts:
+        - asset: assets/fonts/PlayfairDisplay-500.ttf
+          weight: 500
+        - asset: assets/fonts/PlayfairDisplay-700.ttf
+          weight: 700
 
 dependency_overrides:
   # 5.4.1 is broken for firebase_core 3.x; 5.4.2 is the fixed re-release.

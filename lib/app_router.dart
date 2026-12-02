@@ -26,6 +26,7 @@ import 'screens/group_manage.dart';
 import 'screens/course_quiz_screen.dart';
 import 'screens/course_file_screen.dart';
 import 'screens/downloads_screen.dart';
+import 'screens/offline_screen.dart';
 import 'screens/local_video_screen.dart';
 import 'screens/create_course_screen.dart';
 import 'screens/add_work_screen.dart';
@@ -35,6 +36,8 @@ import 'screens/groups_tab.dart';
 import 'screens/account_tab.dart';
 import 'screens/favorites_tab.dart';
 import 'services/firebase_bootstrap.dart';
+import 'services/connectivity_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'hub/requests_screens.dart';
 import 'hub/mufhems_screens.dart';
 
@@ -58,6 +61,21 @@ GoRouter buildRouter() {
       }
       final loggedIn = currentUser != null;
       final loggingInRoutes = ['/login', '/signup', '/forgot-password', '/', '/verify-email'];
+
+      // آخر حساب مسجّل: يحتاجه وضع الأوفلاين لعرض تحميلاته بدون Firebase.
+      if (loggedIn) {
+        SharedPreferences.getInstance().then((p) => p.setString('last_uid', currentUser!.uid)).catchError((_) => false);
+      }
+
+      // بدون إنترنت إطلاقًا: التطبيق يفتح على المحتوى المُنزَّل فقط ولا يحاول
+      // فتح شاشات تحتاج الشبكة. وضع الأوفلاين يرجع تلقائيًا عند عودة الاتصال.
+      final isOffline = ConnectivityService.instance.offline.value;
+      if (isOffline && state.matchedLocation != '/offline' && !state.matchedLocation.startsWith('/downloads/play')) {
+        final entryPoints = ['/', '/login', '/signup', '/home', ''];
+        if (!firebaseReady || entryPoints.contains(state.matchedLocation)) {
+          return '/offline';
+        }
+      }
 
       if (!firebaseReady) {
         // Do not force protected screens while Firebase is still starting.
@@ -100,6 +118,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/favorites', builder: (context, state) => const FavoritesTab()),
       GoRoute(path: '/certificates', builder: (context, state) => const CertificatesScreen()),
       GoRoute(path: '/downloads', builder: (context, state) => const DownloadsScreen()),
+      GoRoute(path: '/offline', builder: (context, state) => const OfflineScreen()),
       GoRoute(
         path: '/downloads/play',
         builder: (context, state) => LocalVideoScreen(

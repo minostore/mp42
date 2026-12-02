@@ -1,8 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../services/firestore_service.dart';
+import '../services/notification_router.dart';
 import '../theme/app_theme.dart';
 
 class NotificationsTab extends StatelessWidget {
@@ -100,7 +102,18 @@ class NotificationsTab extends StatelessWidget {
                         doc.id,
                       );
                     }
+                    // فتح الشاشة المعنيّة بالإشعار (جلسة/كورس/مجموعة/شهادة…)
+                    if (!context.mounted) return;
+                    final raw = data['data'];
+                    final payload = raw is Map
+                        ? Map<String, dynamic>.from(raw.map((k, v) => MapEntry(k.toString(), v)))
+                        : data;
+                    final route = NotificationRouter.routeFor(payload);
+                    if (route != null && route.isNotEmpty && route != '/notifications') {
+                      context.push(route);
+                    }
                   },
+                  trailing: _trailingIcon(data),
                 ),
               );
             },
@@ -109,6 +122,16 @@ class NotificationsTab extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget? _trailingIcon(Map<String, dynamic> data) {
+  final raw = data['data'];
+  final payload = raw is Map
+      ? Map<String, dynamic>.from(raw.map((k, v) => MapEntry(k.toString(), v)))
+      : data;
+  final route = NotificationRouter.routeFor(payload);
+  if (route == null || route == '/notifications') return null;
+  return const Icon(Icons.open_in_new, size: 18, color: AppColors.muted);
 }
 
 class _EmptyNotifications extends StatelessWidget {

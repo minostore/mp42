@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -78,7 +79,7 @@ class Certificate {
         examPassPercent: m['examPassPercent'] is num ? (m['examPassPercent'] as num).toInt() : null,
       );
 
-  String get verifyUrl => 'https://www.fahemt.online/verify-certificate?certNo=${Uri.encodeQueryComponent(certNo)}';
+  String get verifyUrl => 'https://www.fahemt.online/verify-certificate?c=${Uri.encodeQueryComponent(certNo)}';
 }
 
 class CertificateService {
@@ -141,89 +142,258 @@ class CertificateService {
 
   static String _numStr(num n) => n % 1 == 0 ? n.toInt().toString() : n.toStringAsFixed(1);
 
-  /// يرسم الشهادة (A4 أفقي) كصورة PNG: الرسم بمحرك Flutter يضمن اتصال الحروف العربية واتجاهها.
+  // ------------------------------ الرسم (يطابق تصميم الموقع بالضبط) ------------------------------
+
+  static const _brand = Color(0xFF1E9BD7);
+  static const _brandDark = Color(0xFF0E5E86);
+  static const _inkC = Color(0xFF1F2A33);
+  static const _mutedC = Color(0xFF5B6770);
+
+  TextStyle _ar(double px, FontWeight w, Color c) => TextStyle(fontFamily: 'CairoCert', fontSize: px, fontWeight: w, color: c, height: 1.15);
+  TextStyle _en(double px, FontWeight w, Color c) => TextStyle(fontFamily: 'PlayfairCert', fontSize: px, fontWeight: w, color: c, height: 1.15);
+
+  Future<ui.Image?> _loadAssetImage(String path) async {
+    try {
+      final data = await rootBundle.load(path);
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      return (await codec.getNextFrame()).image;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// يرسم الشهادة (A4 أفقي 3508×2480) كصورة PNG — نفس تصميم شهادة الموقع حرفيًا:
+  /// نفس المقاسات والألوان والخطوط (Cairo + Playfair Display) والتخطيط.
   Future<Uint8List> renderPng(Certificate c) async {
-    const w = 2480.0, h = 1754.0;
-    final sig = await _loadImage(c.signatureUrl);
-    final seal = await _loadImage(c.sealUrl);
+    const w = 3508.0, h = 2480.0;
+    const cx = w / 2;
+    final results = await Future.wait([_loadAssetImage('assets/images/logo.png'), _loadImage(c.signatureUrl), _loadImage(c.sealUrl)]);
+    final logo = results[0], sig = results[1], seal = results[2];
     final rec = ui.PictureRecorder();
     final canvas = Canvas(rec, const Rect.fromLTWH(0, 0, w, h));
 
-    const gold = Color(0xFFB8860B);
-    const ink = Color(0xFF1B2A41);
+    // الخلفية
+    canvas.drawRect(const Rect.fromLTWH(0, 0, w, h), Paint()..color = const Color(0xFFFBF7EE));
+    // العلامة المائية
+    if (logo != null) {
+      final s = 1500 / logo.width;
+      canvas.save();
+      canvas.drawImageRect(
+        logo,
+        Rect.fromLTWH(0, 0, logo.width.toDouble(), logo.height.toDouble()),
+        Rect.fromLTWH((w - 1500) / 2, (h - logo.height * s) / 2, 1500, logo.height * s),
+        Paint()
+          ..color = Colors.white.withOpacity(0.05) // العلامة المائية باهتة 5% مثل نسخة الموقع
+          ..blendMode = BlendMode.modulate
+          ..filterQuality = FilterQuality.high,
+      );
+      canvas.restore();
+    }
+    // الإطار
+    canvas.drawRect(const Rect.fromLTWH(90, 90, w - 180, h - 180), Paint()..color = _brand..style = PaintingStyle.stroke..strokeWidth = 8);
+    canvas.drawRect(const Rect.fromLTWH(122, 122, w - 244, h - 244), Paint()..color = _brand.withOpacity(0.6)..style = PaintingStyle.stroke..strokeWidth = 2);
+    _corner(canvas, 122, 122, 1, 1);
+    _corner(canvas, w - 122, 122, -1, 1);
+    _corner(canvas, 122, h - 122, 1, -1);
+    _corner(canvas, w - 122, h - 122, -1, -1);
 
-    canvas.drawRect(const Rect.fromLTWH(0, 0, w, h), Paint()..color = const Color(0xFFFFFDF7));
-    canvas.drawRect(const Rect.fromLTWH(50, 50, w - 100, h - 100), Paint()..color = gold..style = PaintingStyle.stroke..strokeWidth = 14);
-    canvas.drawRect(const Rect.fromLTWH(85, 85, w - 170, h - 170), Paint()..color = gold..style = PaintingStyle.stroke..strokeWidth = 4);
-
-    double text(String s, double y, double size, {Color color = ink, FontWeight weight = FontWeight.w600, double left = 160, double width = w - 320, TextDirection dir = TextDirection.rtl}) {
-      final tp = TextPainter(
-        text: TextSpan(text: s, style: TextStyle(color: color, fontSize: size, fontWeight: weight, height: 1.25)),
-        textDirection: dir,
-        textAlign: TextAlign.center,
-        maxLines: 3,
-        ellipsis: '…',
-      )..layout(maxWidth: width);
-      tp.paint(canvas, Offset(left + (width - tp.width) / 2, y));
-      return tp.height;
+    // نصوص: y هو خط الأساس (مثل canvas.fillText على الويب)، والنص متمركز دائمًا
+    void text(String s, double y, TextStyle style, {TextDirection dir = TextDirection.rtl, double maxW = w}) {
+      final tp = TextPainter(text: TextSpan(text: s, style: style), textDirection: dir, textAlign: TextAlign.center, maxLines: 3, ellipsis: '…')
+        ..layout(maxWidth: maxW);
+      tp.paint(canvas, Offset((w - maxW) / 2, y - tp.height * 0.82));
     }
 
-    text('شهادة إتمام', 150, 120, color: gold, weight: FontWeight.w900);
-    text('منصة فهمت التعليمية', 300, 56, color: const Color(0xFF6B7280));
-    text('تشهد المنصة بأن', 400, 60);
-    text(c.learnerName, 480, 130, weight: FontWeight.w900);
-    text('قد أتمّ بنجاح جميع دروس ومحتوى كورس', 650, 60);
-    final th = text(c.courseTitle, 740, 100, color: gold, weight: FontWeight.w900);
-    var y = 740 + th + 40;
-    final dur = 'مدة الكورس ${_numStr(c.days)} أيام / ${_numStr(c.hours)} ساعة';
-    text(dur, y, 56);
-    y += 90;
-    text('تاريخ الإصدار: ${_date(c.issuedAtMs)}', y, 56);
+    // الشعار + اسم المنصة
+    if (logo != null) {
+      const lh = 210.0;
+      final lw = (logo.width / logo.height) * lh;
+      canvas.drawImageRect(
+        logo,
+        Rect.fromLTWH(0, 0, logo.width.toDouble(), logo.height.toDouble()),
+        Rect.fromLTWH(cx - lw / 2, 175, lw, lh),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+    }
+    text('منصة فهمت', 500, _ar(96, FontWeight.w900, _brandDark));
+    text('FAHEMT PLATFORM', 562, _en(40, FontWeight.w500, _mutedC), dir: TextDirection.ltr);
+
+    // العنوان
+    text('شهادة إتمام', 745, _ar(170, FontWeight.w900, _inkC));
+    text('Certificate of Completion', 835, _en(74, FontWeight.w700, _brandDark), dir: TextDirection.ltr);
+
+    text('تشهد منصة فهمت بأن', 960, _ar(62, FontWeight.w600, _mutedC));
+    text('This is to certify that', 1018, _en(38, FontWeight.w500, _mutedC), dir: TextDirection.ltr);
+
+    // اسم المتعلم (الأكبر)
+    final namePx = _fit(c.learnerName, 210, 110, 2700, (px) => _ar(px, FontWeight.w900, _inkC));
+    text(c.learnerName, 1205, _ar(namePx, FontWeight.w900, _inkC));
+    canvas.drawLine(const Offset(cx - 1000, 1290), const Offset(cx + 1000, 1290), Paint()..color = _brand.withOpacity(0.6)..strokeWidth = 4);
+
+    text('قد أتمّ بنجاح كورس', 1385, _ar(62, FontWeight.w600, _mutedC));
+    text('has successfully completed the course', 1442, _en(38, FontWeight.w500, _mutedC), dir: TextDirection.ltr);
+
+    // اسم الكورس
+    final coursePx = _fit(c.courseTitle, 130, 70, 2800, (px) => _ar(px, FontWeight.w700, _brandDark));
+    text(c.courseTitle, 1575, _ar(coursePx, FontWeight.w700, _brandDark));
+
+    // نتيجة الاختبار النهائي (شارة تحت اسم الكورس)
     if (c.examPercent != null) {
-      y += 90;
       final att = c.examAttempt != null ? ' · المحاولة ${c.examAttempt}' : '';
-      text('نتيجة الاختبار النهائي: ${c.examPercent}%$att', y, 56);
+      final label = 'نتيجة الاختبار النهائي: ${c.examPercent}%$att';
+      final style = _ar(40, FontWeight.w700, _brandDark);
+      final tp = TextPainter(text: TextSpan(text: label, style: style), textDirection: TextDirection.rtl)..layout();
+      final pw2 = math.min(2200.0, tp.width + 110), ph = 64.0, bx = cx - pw2 / 2, by = 1594.0;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(bx, by, pw2, ph), const Radius.circular(18)),
+        Paint()..color = _brand.withOpacity(0.10),
+      );
+      tp.paint(canvas, Offset(cx - tp.width / 2, by + (ph - tp.height) / 2));
     }
+
+    var y = 1660.0;
     if (c.instructorName.isNotEmpty) {
-      y += 90;
-      text('المُفهم: ${c.instructorName}', y, 56);
+      text('تقديم: ${c.instructorName}', y + 20, _ar(54, FontWeight.w600, _inkC));
+      y += 60;
+      text('Presented by the course instructor', y + 24, _en(34, FontWeight.w500, _mutedC), dir: TextDirection.ltr);
+      y += 20;
     }
-
-    // التوقيع (يمين) والختم (يسار)
-    if (sig != null) {
-      final r = math.min(420 / sig.width, 220 / sig.height);
-      final dw = sig.width * r, dh = sig.height * r;
-      canvas.drawImageRect(sig, Rect.fromLTWH(0, 0, sig.width.toDouble(), sig.height.toDouble()), Rect.fromLTWH(w - 200 - dw, 1280, dw, dh), Paint()..filterQuality = FilterQuality.high);
-    }
-    canvas.drawLine(const Offset(w - 640, 1520), const Offset(w - 200, 1520), Paint()..color = ink..strokeWidth = 3);
-    text('المُفهم', 1530, 44, left: w - 640, width: 440, color: const Color(0xFF6B7280));
-    if (seal != null) {
-      final r = math.min(300 / seal.width, 300 / seal.height);
-      final dw = seal.width * r, dh = seal.height * r;
-      canvas.drawImageRect(seal, Rect.fromLTWH(0, 0, seal.width.toDouble(), seal.height.toDouble()), Rect.fromLTWH(200, 1200, dw, dh), Paint()..filterQuality = FilterQuality.high);
-    }
-
-    // QR للتحقق (وسط أسفل)
-    final qr = QrImage(QrCode.fromData(data: c.verifyUrl, errorCorrectLevel: QrErrorCorrectLevel.M));
-    const qrSize = 260.0;
-    final cell = qrSize / qr.moduleCount;
-    const qx = (w - qrSize) / 2, qy = 1190.0;
-    canvas.drawRect(const Rect.fromLTWH(qx - 14, qy - 14, qrSize + 28, qrSize + 28), Paint()..color = Colors.white);
-    final dark = Paint()..color = Colors.black;
-    for (var r = 0; r < qr.moduleCount; r++) {
-      for (var col = 0; col < qr.moduleCount; col++) {
-        if (qr.isDark(r, col)) canvas.drawRect(Rect.fromLTWH(qx + col * cell, qy + r * cell, cell + 0.5, cell + 0.5), dark);
+    if (c.description.isNotEmpty) {
+      final lines = _wrap(c.description, _ar(42, FontWeight.w400, _mutedC), 2300, 3);
+      for (var i = 0; i < lines.length; i++) {
+        text(lines[i], y + 80 + i * 62, _ar(42, FontWeight.w400, _mutedC));
       }
     }
-    text('امسح للتحقق من الشهادة', qy + qrSize + 24, 36, color: const Color(0xFF6B7280), left: qx - 200, width: qrSize + 400);
+
+    // المدة
+    final days = _numStr(c.days), hours = _numStr(c.hours);
+    text('مدة الإنجاز: $days ${c.days == 1 ? 'يوم' : 'يومًا'} (إجمالي المحتوى $hours ساعات)', 1925, _ar(48, FontWeight.w600, _inkC));
+    text('Completion time: $days day${c.days == 1 ? '' : 's'} (total content $hours hours)', 1977, _en(34, FontWeight.w500, _mutedC), dir: TextDirection.ltr);
+
+    // الأسفل: QR (يسار) | الختم (وسط) | التوقيع (يمين)
+    _drawQr(canvas, c.verifyUrl, 330, 2010, 270);
+    final scanStyle = _en(26, FontWeight.w500, _mutedC);
+    final scanTp = TextPainter(text: TextSpan(text: 'Scan to verify', style: scanStyle), textDirection: TextDirection.ltr)..layout();
+    scanTp.paint(canvas, Offset(465 - scanTp.width / 2, 2318 - scanTp.height * 0.8));
+
+    // ختم المنصة
+    if (seal != null) {
+      const ss = 240.0;
+      final r = math.min(ss / seal.width, ss / seal.height);
+      final sw2 = seal.width * r, sh2 = seal.height * r;
+      canvas.drawImageRect(
+        seal,
+        Rect.fromLTWH(0, 0, seal.width.toDouble(), seal.height.toDouble()),
+        Rect.fromLTWH(cx - sw2 / 2, 2118 - sh2 / 2, sw2, sh2),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+    } else {
+      canvas.drawCircle(const Offset(cx, 2118), 105, Paint()..color = _brand.withOpacity(0.85)..style = PaintingStyle.stroke..strokeWidth = 6);
+      canvas.drawCircle(const Offset(cx, 2118), 92, Paint()..color = _brand.withOpacity(0.85)..style = PaintingStyle.stroke..strokeWidth = 2);
+      text('فهمت', 2118 + 6, _ar(54, FontWeight.w900, _brandDark));
+      text('ختم المنصة', 2118 + 50, _ar(24, FontWeight.w600, _brandDark));
+    }
+
+    // توقيع المفهم
+    const sx = w - 360 - 300;
+    if (sig != null) {
+      const sh = 130.0;
+      final sw = math.min(420.0, (sig.width / sig.height) * sh);
+      canvas.drawImageRect(
+        sig,
+        Rect.fromLTWH(0, 0, sig.width.toDouble(), sig.height.toDouble()),
+        Rect.fromLTWH(sx + 150 - sw / 2, 2150 - sh, sw, sh),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+    }
+    canvas.drawLine(const Offset(sx - 20, 2160), const Offset(sx + 320, 2160), Paint()..color = _mutedC..strokeWidth = 2);
+    _centeredAt(canvas, 'توقيع المفهم', sx + 150, 2210, _ar(34, FontWeight.w600, _mutedC));
+    _centeredAt(canvas, 'Instructor signature', sx + 150, 2250, _en(26, FontWeight.w500, _mutedC), dir: TextDirection.ltr);
 
     // التذييل
-    text('Learner ID: ${c.learnerId}   |   Certification ID: ${c.certNo}', 1610, 46, dir: TextDirection.ltr, weight: FontWeight.w700);
+    text('تاريخ الإصدار: ${_date(c.issuedAtMs)}  ·  Issued: ${_date(c.issuedAtMs)}', 2272, _ar(38, FontWeight.w600, _inkC));
+    text('Learner ID: ${c.learnerId.isEmpty ? '-' : c.learnerId}   |   Certificate ID: ${c.certNo}', 2314, TextStyle(fontFamily: 'monospace', fontSize: 34, fontWeight: FontWeight.w500, color: _brandDark, height: 1.15), dir: TextDirection.ltr);
+    text('هذه شهادة إتمام كورس على منصة فهمت. للتحقق: امسح الرمز أو ادخل fahemt.online/verify-certificate', 2346, _ar(26, FontWeight.w400, _mutedC));
 
     final pic = rec.endRecording();
     final img = await pic.toImage(w.toInt(), h.toInt());
     final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
     return bytes!.buffer.asUint8List();
+  }
+
+  /// زخرفة الزوايا الأربع (نفس دالة corner في نسخة الموقع)
+  void _corner(Canvas canvas, double x, double y, double sgnX, double sgnY) {
+    canvas.save();
+    canvas.translate(x, y);
+    canvas.scale(sgnX.toDouble(), sgnY.toDouble());
+    for (var i = 0; i < 4; i++) {
+      final o = 30 + i * 34.0;
+      final p = Paint()
+        ..color = _brand.withOpacity(0.55 - i * 0.1)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4;
+      final path = Path()
+        ..moveTo(o, 20)
+        ..lineTo(o, o)
+        ..lineTo(20, o);
+      canvas.drawPath(path, p);
+    }
+    canvas.save();
+    canvas.translate(40, 40);
+    canvas.rotate(math.pi / 4);
+    canvas.drawRect(const Rect.fromLTWH(-14, -14, 28, 28), Paint()..color = _brand.withOpacity(0.5));
+    canvas.restore();
+    canvas.restore();
+  }
+
+  void _centeredAt(Canvas canvas, String s, double x, double yBaseline, TextStyle style, {TextDirection dir = TextDirection.rtl}) {
+    final tp = TextPainter(text: TextSpan(text: s, style: style), textDirection: dir, textAlign: TextAlign.center)..layout();
+    tp.paint(canvas, Offset(x - tp.width / 2, yBaseline - tp.height * 0.82));
+  }
+
+  double _fit(String s, double start, double min, double maxW, TextStyle Function(double) font) {
+    var px = start;
+    while (px > min) {
+      final tp = TextPainter(text: TextSpan(text: s, style: font(px)), textDirection: TextDirection.rtl)..layout();
+      if (tp.width <= maxW) break;
+      px -= 4;
+    }
+    return px;
+  }
+
+  List<String> _wrap(String text, TextStyle style, double maxW, int maxLines) {
+    double widthOf(String s) => (TextPainter(text: TextSpan(text: s, style: style), textDirection: TextDirection.rtl)..layout()).width;
+    final words = text.split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
+    final lines = <String>[];
+    var cur = '';
+    for (final word in words) {
+      final t = cur.isEmpty ? word : '$cur $word';
+      if (widthOf(t) > maxW && cur.isNotEmpty) {
+        lines.add(cur);
+        cur = word;
+      } else {
+        cur = t;
+      }
+    }
+    if (cur.isNotEmpty) lines.add(cur);
+    if (lines.length > maxLines) {
+      final kept = lines.sublist(0, maxLines);
+      kept[maxLines - 1] = kept[maxLines - 1].replaceFirst(RegExp(r'\s+\S*$'), '') + '…';
+      return kept;
+    }
+    return lines;
+  }
+
+  void _drawQr(Canvas canvas, String data, double x, double y, double size) {
+    final qr = QrImage(QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M));
+    final cell = size / qr.moduleCount;
+    canvas.drawRect(Rect.fromLTWH(x - 8, y - 8, size + 16, size + 16), Paint()..color = Colors.white);
+    final dark = Paint()..color = _brandDark;
+    for (var r = 0; r < qr.moduleCount; r++) {
+      for (var col = 0; col < qr.moduleCount; col++) {
+        if (qr.isDark(r, col)) canvas.drawRect(Rect.fromLTWH(x + col * cell, y + r * cell, cell + 0.5, cell + 0.5), dark);
+      }
+    }
   }
 
   /// يبني ملف PDF (A4 أفقي) ويحفظه في ملفات التطبيق المؤقتة ويرجع مساره.

@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:go_router/go_router.dart';
+
+import 'notification_router.dart';
 
 class NotificationService {
   FirebaseMessaging get _messaging => FirebaseMessaging.instance;
@@ -12,11 +16,20 @@ class NotificationService {
   StreamSubscription<User?>? _authSub;
   final FlutterLocalNotificationsPlugin _local = FlutterLocalNotificationsPlugin();
 
-  Future<void> init() async {
+  /// [router] يُستخدم لفتح الشاشة المعنيّة عند الضغط على إشعار محلي (التطبيق في المقدمة).
+  Future<void> init({GoRouter? router}) async {
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     const ios = DarwinInitializationSettings(requestAlertPermission: true, requestBadgePermission: true, requestSoundPermission: true);
     const localSettings = InitializationSettings(android: android, iOS: ios);
-    await _local.initialize(localSettings);
+    await _local.initialize(
+      localSettings,
+      onDidReceiveNotificationResponse: (response) {
+        final data = NotificationRouter.decodePayload(response.payload);
+        if (data == null) return;
+        final route = NotificationRouter.routeFor(data);
+        if (route != null && route.isNotEmpty) router?.push(route);
+      },
+    );
     await _local.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
     await _local.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(const AndroidNotificationChannel('fahimt_general', 'إشعارات فهمت', description: 'إشعارات المنصة والكورسات', importance: Importance.high));
     await _messaging.setAutoInitEnabled(true);
