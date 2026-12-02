@@ -67,40 +67,27 @@ class _OfflineScreenState extends State<OfflineScreen> {
           children: [
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 18),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topRight,
-                  end: Alignment.bottomLeft,
-                  colors: [AppColors.ink, AppColors.inkSoft],
-                ),
-                borderRadius: BorderRadius.vertical(bottom: Radius.circular(24)),
-              ),
-              child: Column(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              color: AppColors.ink,
+              child: Row(
                 children: [
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(20)),
-                    child: const Icon(Icons.wifi_off_rounded, color: AppColors.gold, size: 34),
+                  const Icon(Icons.wifi_off_rounded, color: AppColors.gold, size: 18),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('بدون إنترنت · المحتوى المُنزَّل على جهازك', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
                   ),
-                  const SizedBox(height: 12),
-                  const Text('أنت بدون إنترنت', style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w900)),
-                  const SizedBox(height: 4),
-                  const Text('المحتوى المُنزَّل على جهازك متاح للمشاهدة', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white38)),
-                    onPressed: () {
-                      if (!ConnectivityService.instance.offline.value) {
+                  TextButton(
+                    style: TextButton.styleFrom(foregroundColor: AppColors.gold, visualDensity: VisualDensity.compact),
+                    onPressed: () async {
+                      final ok = await ConnectivityService.instance.recheck();
+                      if (!context.mounted) return;
+                      if (ok) {
                         context.go('/');
                       } else {
-                        ConnectivityService.instance.init();
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يوجد اتصال بعد')));
                       }
                     },
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('إعادة المحاولة'),
+                    child: const Text('إعادة المحاولة'),
                   ),
                 ],
               ),
