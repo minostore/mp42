@@ -202,9 +202,9 @@ class ErrorCenter {
         'user-disabled': ['الحساب موقوف', 'تم إيقاف هذا الحساب.', 'تواصل مع الدعم.'],
         'requires-recent-login': ['يلزم تسجيل الدخول من جديد', 'العملية حساسة وتحتاج جلسة حديثة.', 'سجّل الخروج ثم الدخول وأعد المحاولة.'],
         'operation-not-allowed': ['طريقة الدخول غير مفعّلة', 'مزوّد الدخول (Email/Google..) مغلق في Firebase.', 'Firebase Console ← Authentication ← Sign-in method ← فعّل الطريقة.'],
-        'firebase-not-ready': ['تعذّر تشغيل Firebase', 'التطبيق لم يستطع تهيئة Firebase (ملف google-services.json لا يطابق com.Fahmani، أو بصمة SHA-1 ناقصة، أو إنترنت ضعيف وقت الفتح).', 'تأكد من google-services.json واسم الحزمة com.Fahmani، وأضف SHA-1/SHA-256 في Firebase Console، ثم flutter clean وأعد البناء. جرّب أيضًا إغلاق التطبيق وفتحه مع إنترنت قوي.'],
+        'firebase-not-ready': ['تعذّر تشغيل Firebase', 'التطبيق لم يستطع تهيئة Firebase (ملف google-services.json لا يطابق com.fahemt، أو بصمة SHA-1 ناقصة، أو إنترنت ضعيف وقت الفتح).', 'تأكد من google-services.json واسم الحزمة com.fahemt، وأضف SHA-1/SHA-256 في Firebase Console، ثم flutter clean وأعد البناء. جرّب أيضًا إغلاق التطبيق وفتحه مع إنترنت قوي.'],
         'user-null': ['تعذّر قراءة بيانات المستخدم بعد الدخول', 'Firebase لم يُرجع المستخدم بعد نجاح العملية.', 'أعد المحاولة، ولو تكرر أرسل التفاصيل للمطوّر.'],
-        'app-not-authorized': ['التطبيق غير مصرّح له', 'بصمة SHA-1/SHA-256 أو اسم الحزمة غير مضاف في Firebase.', 'Firebase Console ← Project settings ← أضف SHA-1 و SHA-256 لتطبيق com.Fahmani ثم نزّل google-services.json الجديد وأعد البناء.'],
+        'app-not-authorized': ['التطبيق غير مصرّح له', 'بصمة SHA-1/SHA-256 أو اسم الحزمة غير مضاف في Firebase.', 'Firebase Console ← Project settings ← أضف SHA-1 و SHA-256 لتطبيق com.fahemt ثم نزّل google-services.json الجديد وأعد البناء.'],
       };
       final m = map[e.code];
       if (m != null) return mk(m[0], m[1], m[2], tech: '${e.code}: ${e.message}');
@@ -230,7 +230,7 @@ class ErrorCenter {
         case 'resource-exhausted':
           return mk('تم تجاوز حصة Firebase', 'الخطة المجانية استُنفدت مؤقتًا.', 'انتظر التجديد أو رقّ الخطة.', tech: '${e.plugin}/${e.code}');
         case 'no-app':
-          return mk('Firebase لم يبدأ بعد', 'التطبيق حاول استخدام Firebase قبل اكتمال التهيئة.', 'أعد فتح التطبيق، ولو تكرر راجع google-services.json (اسم الحزمة com.Fahmani).', tech: '${e.plugin}/${e.code}');
+          return mk('Firebase لم يبدأ بعد', 'التطبيق حاول استخدام Firebase قبل اكتمال التهيئة.', 'أعد فتح التطبيق، ولو تكرر راجع google-services.json (اسم الحزمة com.fahemt).', tech: '${e.plugin}/${e.code}');
       }
       return mk('خطأ من Firebase (${e.code})', 'الخدمة: ${e.plugin}.', 'انسخ التفاصيل وأرسلها للمطوّر.', tech: '${e.plugin}/${e.code}: $msg');
     }
@@ -261,7 +261,7 @@ class ErrorCenter {
     // ---- أخطاء برمجية / بيانات ----
     final s = e.toString();
     if (s.contains('core/no-app') || s.contains('تعذر تهيئة Firebase')) {
-      return mk('تعذّر تشغيل Firebase', 'ملف google-services.json لا يطابق اسم الحزمة com.Fahmani أو بصمة SHA-1 غير مضافة أو نسخة إضافات Firebase غير متوافقة.', 'تأكد أن google-services.json من نفس المشروع واسم الحزمة com.Fahmani، وأضف SHA-1/SHA-256 في Firebase Console، ثم flutter clean وأعد البناء.', tech: s);
+      return mk('تعذّر تشغيل Firebase', 'ملف google-services.json لا يطابق اسم الحزمة com.fahemt أو بصمة SHA-1 غير مضافة أو نسخة إضافات Firebase غير متوافقة.', 'تأكد أن google-services.json من نفس المشروع واسم الحزمة com.fahemt، وأضف SHA-1/SHA-256 في Firebase Console، ثم flutter clean وأعد البناء.', tech: s);
     }
     if (e is FormatException) {
       return mk('بيانات غير متوقعة من الخادم', 'الرد ليس بالصيغة المتوقعة (غالبًا الخادم رد بصفحة خطأ).', 'افتح رابط الموقع في المتصفح للتأكد أنه يعمل، وراجع Vercel ← Logs.', tech: s);
