@@ -46,7 +46,7 @@ GoRouter buildRouter() {
 
   return GoRouter(
     initialLocation: '/',
-    refreshListenable: firebaseBootstrap.ready,
+    refreshListenable: Listenable.merge([firebaseBootstrap.ready, ConnectivityService.instance.offline]),
     redirect: (context, state) {
       final firebaseReady = firebaseBootstrap.ready.value;
       User? currentUser;
@@ -71,10 +71,11 @@ GoRouter buildRouter() {
       // فتح شاشات تحتاج الشبكة. وضع الأوفلاين يرجع تلقائيًا عند عودة الاتصال.
       final isOffline = ConnectivityService.instance.offline.value;
       if (isOffline && state.matchedLocation != '/offline' && !state.matchedLocation.startsWith('/downloads/play')) {
-        final entryPoints = ['/', '/login', '/signup', '/home', ''];
-        if (!firebaseReady || entryPoints.contains(state.matchedLocation)) {
-          return '/offline';
-        }
+        // انقطع الإنترنت (أثناء الاستخدام أو عند الفتح): نروح للتحميلات تلقائيًا.
+        // نستثني شاشات اللقاء المباشر حتى لا نطرد المستخدم من جلسة جارية.
+        final loc = state.matchedLocation;
+        final inLive = loc.contains('meeting') || loc.contains('room');
+        if (!inLive) return '/offline';
       }
 
       if (!firebaseReady) {
