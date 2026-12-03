@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_functions.dart';
@@ -52,6 +53,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
     if (f == null) return 'تعذر تنفيذ الطلب. تأكد من الإنترنت وحاول تاني.';
     if (f.code == 'unauthenticated') return 'انتهت الجلسة. سجّل الدخول من جديد.';
     if (f.code == 'unavailable' || f.code == 'deadline-exceeded') return 'تعذر الاتصال بالخادم. تأكد من الإنترنت وحاول تاني.';
+    if (f.code == 'reauth-required') return 'لأمان حسابك، سجّل الدخول من جديد بكلمة السر وحاول تاني.';
+    if (f.code == 'already-requested') return 'عندك طلب حذف مسجّل بالفعل.';
     return f.message ?? f.code;
   }
 
@@ -404,6 +407,9 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
   String _msg(Object e) {
     if (e is FirebaseFunctionsException) {
       if (e.code == 'wrong-password' || e.code == 'invalid-credential') return 'كلمة السر غير صحيحة';
+      if (e.code == 'reauth-required') return 'لأمان حسابك، اكتب كلمة السر من جديد واطلب كود تحقق جديد.';
+      if (e.code == 'deletion-blocked') return e.message ?? 'في موانع لازم تتسوّى الأول.';
+      if (e.code == 'already-requested') return 'عندك طلب حذف مسجّل بالفعل.';
       if (e.code == 'permission-denied') return e.message ?? 'الكود غير صحيح';
       if (e.code == 'resource-exhausted') return e.message ?? 'محاولات كثيرة، استنى شوية وحاول تاني';
       if (e.code == 'deadline-exceeded') return e.message ?? 'انتهت صلاحية الكود، اطلب كود جديد';
@@ -448,6 +454,8 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
     });
     try {
       await user.reauthenticateWithCredential(EmailAuthProvider.credential(email: email, password: _pass.text));
+      // السيرفر بيرفض أي جلسة أقدم من 10 دقايق: نجيب توكن جديد بعد التأكيد.
+      await user.getIdToken(true);
       final r = await _call('requestDeletionOtp', {'channel': _channel});
       if (!mounted) return;
       setState(() {
@@ -494,7 +502,10 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
           actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
         ),
       );
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) {
+        Navigator.of(context).pop(true);
+        context.go('/account-locked');
+      }
     } catch (e) {
       if (mounted) setState(() => _error = _msg(e));
     } finally {
