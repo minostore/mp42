@@ -87,6 +87,8 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
   Future<void> _submit() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
+    if (!await ensureIdentityVerified(context, what: 'ترفع كورس')) return;
+    if (!mounted) return;
     final price = double.tryParse(_price.text.trim());
     if (_title.text.trim().length < 4) return _toast('اكتب عنوان الكورس');
     if (_desc.text.trim().length < 10) return _toast('اكتب وصفًا للكورس');

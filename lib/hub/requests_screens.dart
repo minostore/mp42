@@ -249,7 +249,10 @@ class RequestDetailScreen extends StatelessWidget {
                             ]);
                           }
                           return ElevatedButton.icon(
-                            onPressed: () => context.push('/requests/$requestId/offer'),
+                            onPressed: () async {
+                              if (!await ensureIdentityVerified(context, what: 'تقدّم عرض تفهيم')) return;
+                              if (context.mounted) context.push('/requests/$requestId/offer');
+                            },
                             icon: const Icon(Icons.bolt),
                             label: Text(mine == null ? 'قدّم عرضك الآن' : 'تعديل عرضي'),
                           );
@@ -452,6 +455,8 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
   Future<void> _submit() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
+    if (!await ensureIdentityVerified(context, what: 'تقدّم عرض تفهيم')) return;
+    if (!mounted) return;
     if (_readyAt == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('حدّد موعد جاهزيتك للجلسة')));
       return;

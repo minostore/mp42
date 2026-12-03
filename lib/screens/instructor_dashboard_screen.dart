@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../models/user_profile.dart';
 import '../services/firestore_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/identity_gate.dart';
 
 class InstructorDashboardScreen extends StatelessWidget {
   final UserProfile profile;
@@ -21,7 +22,10 @@ class InstructorDashboardScreen extends StatelessWidget {
             title: const Text('نشر كورس جديد', style: TextStyle(fontWeight: FontWeight.w800)),
             subtitle: const Text('الكورس يذهب للمراجعة قبل نشره للطلاب'),
             trailing: const Icon(Icons.chevron_left),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateCourseScreen())),
+            onTap: () async {
+              if (!await ensureIdentityVerified(context, what: 'ترفع كورس')) return;
+              if (context.mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => const CreateCourseScreen()));
+            },
           ),
         ),
         const SizedBox(height: 16),

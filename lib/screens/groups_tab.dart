@@ -66,6 +66,8 @@ class _GroupsTabState extends State<GroupsTab> {
   }
 
   Future<void> _create() async {
+    if (!await ensureIdentityVerified(context, what: 'تنشئ مجموعة')) return;
+    if (!mounted) return;
     final nameC = TextEditingController();
     final descC = TextEditingController();
     var choice = const CategoryChoice();

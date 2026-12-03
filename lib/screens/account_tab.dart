@@ -108,6 +108,13 @@ class AccountTab extends StatelessWidget {
               ),
               const Divider(height: 1),
               ListTile(
+                leading: const Icon(Icons.person_off_outlined, color: AppColors.coral),
+                title: const Text('حذف حسابي', style: TextStyle(color: AppColors.coral)),
+                subtitle: const Text('طلب حذف الحساب وبياناتك نهائيًا'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () => context.push('/delete-account'),
+              ),
+              ListTile(
                 leading: const Icon(Icons.logout, color: AppColors.coral),
                 title: const Text('تسجيل الخروج', style: TextStyle(color: AppColors.coral)),
                 onTap: () async {

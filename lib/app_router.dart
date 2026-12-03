@@ -1,5 +1,7 @@
 import 'screens/certificates_screen.dart';
 import 'screens/identity_verification_screen.dart';
+import 'screens/delete_account_screen.dart';
+import 'screens/account_locked_screen.dart';
 import 'screens/device_locked_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -166,6 +168,8 @@ GoRouter buildRouter() {
       GoRoute(path: '/group-video-session/:rid', builder: (context, state) => GroupVideoScreen(groupId: '', kind: 'session', itemId: state.pathParameters['rid']!, title: 'تسجيل جلسة استفهام')),
       GoRoute(path: '/admin/recordings/:rid', builder: (context, state) => AdminRecordingPlayerScreen(recordingId: state.pathParameters['rid']!, title: state.uri.queryParameters['title'] ?? 'تسجيل')),
       GoRoute(path: '/identity', builder: (context, state) => const IdentityVerificationScreen()),
+      GoRoute(path: '/delete-account', builder: (context, state) => const DeleteAccountScreen()),
+      GoRoute(path: '/account-locked', builder: (context, state) => const AccountLockedScreen()),
       GoRoute(path: '/change-password', builder: (context, state) => const ChangePasswordScreen()),
       GoRoute(path: '/account-security', builder: (context, state) => const AccountSecurityScreen()),
       GoRoute(
