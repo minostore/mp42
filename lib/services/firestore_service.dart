@@ -204,6 +204,7 @@ class FirestoreService {
       'title': title.trim(),
       'description': description.trim(),
       'instructorName': instructorName.trim(),
+      'instructorId': uid,
       'instructorUid': uid,
       'ownerUid': uid,
       'createdBy': uid,
