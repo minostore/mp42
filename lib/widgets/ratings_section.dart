@@ -4,7 +4,7 @@ import '../services/ratings_service.dart';
 import '../theme/app_theme.dart';
 import 'rating_inline.dart';
 
-/// قسم التقييمات: المتوسط + عدد التقييمات + تعليقات المستفهمين (بدون أسماء، زي عقد السيرفر).
+/// قسم التقييمات: المتوسط + عدد التقييمات + تعليقات المستفهمين (مع اسم صاحب التعليق authorName).
 /// بيشتغل للمفهم (mufhemId) أو للكورس (courseId) عبر getRatings.
 class RatingsSection extends StatefulWidget {
   final String? mufhemId;
@@ -78,7 +78,11 @@ class _RatingsSectionState extends State<RatingsSection> {
                     if (_date(c['createdAt']).isNotEmpty)
                       Text(_date(c['createdAt']), style: const TextStyle(color: AppColors.muted, fontSize: 11)),
                   ]),
-                  const SizedBox(height: 6),
+                  if ((c['authorName'] ?? '').toString().trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text((c['authorName']).toString(), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                  ],
+                  const SizedBox(height: 4),
                   Text((c['comment'] ?? '').toString(), style: const TextStyle(fontSize: 13, height: 1.6)),
                 ]),
               ),
