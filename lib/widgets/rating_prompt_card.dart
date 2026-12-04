@@ -26,7 +26,8 @@ class RatingPromptCard extends StatefulWidget {
 }
 
 class _RatingPromptCardState extends State<RatingPromptCard> {
-  Map<String, dynamic>? _mine;
+  bool _rated = false;
+  bool _eligible = false;
   bool _loading = true;
   bool _saving = false;
 
@@ -39,16 +40,17 @@ class _RatingPromptCardState extends State<RatingPromptCard> {
   }
 
   Future<void> _load() async {
-    try {
-      final r = await RatingsService.myRating(istifhamId: widget.istifhamId, courseId: widget.courseId);
-      if (!mounted) return;
-      setState(() {
-        _mine = r;
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
+    final st = await RatingsService.myStatus(
+      kind: widget.kind,
+      istifhamId: widget.istifhamId,
+      courseId: widget.courseId,
+    );
+    if (!mounted) return;
+    setState(() {
+      _rated = st.rated;
+      _eligible = st.eligible;
+      _loading = false;
+    });
   }
 
   Future<void> _open() async {
@@ -63,17 +65,10 @@ class _RatingPromptCardState extends State<RatingPromptCard> {
     if (ok == true) _load();
   }
 
-  int get _stars {
-    final m = _mine;
-    final key = widget.kind == 'course' ? 'courseStars' : 'mufhemStars';
-    final v = m == null ? null : m[key];
-    return v is num ? v.toInt() : 0;
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const SizedBox.shrink();
-    if (_mine != null) {
+    if (_loading || !_eligible) return const SizedBox.shrink();
+    if (_rated) {
       return Container(
         margin: const EdgeInsets.only(top: 12),
         padding: const EdgeInsets.all(14),
@@ -82,8 +77,6 @@ class _RatingPromptCardState extends State<RatingPromptCard> {
           const Icon(Icons.check_circle, color: AppColors.emerald, size: 20),
           const SizedBox(width: 8),
           Expanded(child: Text('شكرًا لتقييمك $_label', style: const TextStyle(fontWeight: FontWeight.w800))),
-          for (var i = 1; i <= 5; i++)
-            Icon(i <= _stars ? Icons.star_rounded : Icons.star_border_rounded, color: AppColors.gold, size: 18),
         ]),
       );
     }
@@ -187,7 +180,7 @@ Future<bool?> showRatingSheet(
               const SizedBox(width: 10),
               Expanded(
                 child: FilledButton(
-                  onPressed: saving
+                  onPressed: (saving || (quality == 0 && mufhem == 0))
                       ? null
                       : () async {
                           setLocal(() => saving = true);
@@ -196,10 +189,9 @@ Future<bool?> showRatingSheet(
                               kind: kind,
                               istifhamId: istifhamId,
                               courseId: courseId,
-                              mufhemId: mufhemId,
-                              courseStars: quality,
+                              qualityStars: quality,
                               mufhemStars: mufhem,
-                              courseComment: qualityComment.text,
+                              qualityComment: qualityComment.text,
                               mufhemComment: mufhemComment.text,
                             );
                             if (ctx.mounted) Navigator.pop(ctx, true);

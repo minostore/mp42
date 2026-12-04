@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../models/user_profile.dart';
 import '../services/firestore_service.dart';
 import '../widgets/identity_gate.dart';
+import '../widgets/ratings_section.dart';
 
 class InstructorDashboardScreen extends StatelessWidget {
   final UserProfile profile;
@@ -28,6 +29,8 @@ class InstructorDashboardScreen extends StatelessWidget {
             },
           ),
         ),
+        const SizedBox(height: 8),
+        RatingsSection(mufhemId: profile.uid, title: 'تقييمات المستفهمين'),
         const SizedBox(height: 16),
         const Text('كورساتي', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),

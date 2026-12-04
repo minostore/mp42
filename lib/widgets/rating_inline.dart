@@ -13,7 +13,9 @@ class RatingInline extends StatelessWidget {
   final TextStyle? style;
   const RatingInline({super.key, required this.rating, this.count = 0, this.iconSize = 14, this.style});
 
-  bool get hasRating => count > 0 || rating > 0;
+  /// المتوسط بيظهر فقط لما يكون فيه تقييمات حقيقية (ratingCount > 0)،
+  /// لأن بعض الكورسات القديمة فيها rating مخزّن مش حقيقي (5.0 ثابتة).
+  bool get hasRating => count > 0;
 
   @override
   Widget build(BuildContext context) {

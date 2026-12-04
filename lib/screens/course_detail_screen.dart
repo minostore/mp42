@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/certificate_service.dart';
 import '../widgets/rating_inline.dart';
 import '../widgets/rating_prompt_card.dart';
+import '../widgets/ratings_section.dart';
 import '../widgets/smart_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -138,6 +139,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                 ]),
                               )),
                           const SizedBox(height: 20),
+                          RatingsSection(courseId: course.id, title: 'تقييمات الكورس'),
                           if (course.instructorId.isNotEmpty)
                             StreamBuilder<UserProfile?>(
                               stream: firestore.watchUserProfile(course.instructorId),
@@ -162,7 +164,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                         const SizedBox(height: 5),
                                         StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
                                           stream: FirebaseFirestore.instance.collection('users').doc(course.instructorId).collection('followers').snapshots(),
-                                          builder: (_, fs) => Text('${fs.data?.docs.length ?? 0} متابع  •  ${teacher.rating > 0 ? 'تقييم ${teacher.rating.toStringAsFixed(1)}' : kNoRatingText}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+                                          builder: (_, fs) => Text('${fs.data?.docs.length ?? 0} متابع  •  ${teacher.ratingCount > 0 ? 'تقييم ${teacher.rating.toStringAsFixed(1)}' : kNoRatingText}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
                                         ),
                                       ])),
                                       Column(mainAxisSize: MainAxisSize.min, children: [
