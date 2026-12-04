@@ -52,13 +52,18 @@ class AppUpdateService {
 
   static const _ghLatest = 'https://api.github.com/repos/minostore/mp42/releases/latest';
 
+  /// مع --split-per-abi يضيف Flutter إزاحة لرقم الإصدار (arm-v7a=+1000، arm64=+2000، x86=+3000...)
+  /// فيُرجعه للرقم الأصلي (رقم الـ build) قبل المقارنة. يُطبَّق على رقم الجهاز وأيضًا على أي
+  /// رقم منشور قد يُسجَّل بالإزاحة من لوحة التحكم حتى لا تظهر شاشة التحديث بعد تثبيته أبدًا.
+  static int normalizeVersionCode(int code) =>
+      (code >= 1000 && code ~/ 1000 <= 4) ? code % 1000 : code;
+
   /// فحص آخر Release على GitHub: الـ workflow ينشر tag بصيغة build-N وبناء رقم الـ build = 100 + N.
   /// يعمل تلقائيًا مع كل push على main بدون أي خطوة يدوية في لوحة التحكم.
   Future<AppUpdateInfo?> _checkGithub() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      var current = int.tryParse(info.buildNumber) ?? 0;
-      if (current >= 1000 && current ~/ 1000 <= 4) current = current % 1000;
+      final current = normalizeVersionCode(int.tryParse(info.buildNumber) ?? 0);
       final res = await http
           .get(Uri.parse(_ghLatest), headers: {'Accept': 'application/vnd.github+json'})
           .timeout(const Duration(seconds: 12));
@@ -103,10 +108,7 @@ class AppUpdateService {
   Future<AppUpdateInfo?> _checkFirestore() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      var current = int.tryParse(info.buildNumber) ?? 0;
-      // مع --split-per-abi يضيف Flutter إزاحة لرقم الإصدار (arm-v7a=+1000، arm64=+2000، x86=+3000...)
-      // فنُرجعه للرقم الأصلي (رقم الـ build) قبل مقارنته برقم التحديث المنشور من لوحة التحكم.
-      if (current >= 1000 && current ~/ 1000 <= 4) current = current % 1000;
+      final current = normalizeVersionCode(int.tryParse(info.buildNumber) ?? 0);
       // بدون where+orderBy معًا حتى لا نحتاج فهرسًا مركبًا
       final snap = await FirebaseFirestore.instance
           .collection('appUpdates')
@@ -114,7 +116,8 @@ class AppUpdateService {
           .limit(15)
           .get();
       // رقم الإصدار قد يُخزَّن كنص أو رقم من لوحة التحكم — نقبل الاثنين بدل أن يفشل الفحص بصمت
-      int codeOf(Map<String, dynamic> m) => int.tryParse((m['versionCode'] ?? '0').toString().trim()) ?? 0;
+      int codeOf(Map<String, dynamic> m) =>
+          normalizeVersionCode(int.tryParse((m['versionCode'] ?? '0').toString().trim()) ?? 0);
       bool isActive(Map<String, dynamic> m) => m['active'] != false && m['active']?.toString() != 'false';
       final newer = snap.docs.where((d) => isActive(d.data())).where((d) => codeOf(d.data()) > current).toList();
       if (newer.isEmpty) return null;

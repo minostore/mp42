@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../services/device_lock_service.dart';
+import '../services/api_functions.dart';
 
 import 'hub_tabs.dart';
 import 'groups_tab.dart';
@@ -25,8 +26,23 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    _checkAccountLock();
     _checkDeviceLock();
     SessionRecorder.uploadPending(); // استكمال رفع تسجيلات لم تكتمل (انقطاع نت/إغلاق التطبيق)
+  }
+
+  /// حساب عليه طلب حذف: السيرفر بيرفض كل الدوال، فنعرض شاشة القفل وزر إلغاء الطلب بس.
+  Future<void> _checkAccountLock() async {
+    if (FirebaseAuth.instance.currentUser == null) return;
+    try {
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('getDeletionStatus')
+          .call<Map<String, dynamic>>({});
+      final st = (r.data['status'] ?? 'none').toString();
+      if ((st == 'pending' || st == 'blocked') && mounted) context.go('/account-locked');
+    } catch (_) {
+      // مشكلة شبكة أو الدالة مش متاحة: مش هنقفل المستخدم برّه التطبيق.
+    }
   }
 
   /// جلسة محفوظة على جهاز غير الجهاز المسجّل: شاشة طلب اعتماد الجهاز.

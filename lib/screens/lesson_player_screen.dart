@@ -2,12 +2,17 @@ import '../widgets/post_session_prompt.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/pip_service.dart';
+import '../services/player_service.dart';
+import '../services/certificate_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 import '../services/firestore_service.dart';
 import '../services/video_service.dart';
 import '../services/api_functions.dart' show FirebaseFunctionsException;
+import '../services/course_extras_service.dart';
+import '../services/download_service.dart';
 import '../services/r2_worker_service.dart';
 import '../models/lesson.dart';
 import '../theme/app_theme.dart';
@@ -45,6 +50,20 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
 
   bool _endShown = false;
 
+  // بند 7: تنزيل الدرس للمشاهدة أوفلاين — بند 10: كابشن الدرس (WebVTT من السيرفر)
+  String? _videoUrl;
+  bool _isPreview = false;
+  bool _captionsEnabled = false;
+  String _lessonTitle = '';
+  bool _handedOff = false; // true عندما انتقل الـ controller للمشغل المصغّر
+  bool _popping = false; // يسمح للخروج بعد اكتمال التصغير
+  bool _ccOn = false;
+  bool _captionsLoading = false;
+  List<_VttCue> _cues = const [];
+  String _currentCue = '';
+  bool _downloading = false;
+  double _dlProgress = 0;
+
   /// عند انتهاء الدرس: رسالة «استفهم الآن» + «الدرس التالي».
   void _maybeShowEnd(VideoPlayerController c) {
     if (_endShown || !mounted) return;
@@ -54,6 +73,31 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     if (!atEnd) return;
     _endShown = true;
     _saveProgress(completed: true).catchError((_) {}); // الدرس اكتمل → يزيد شريط تقدم الكورس
+    // تسجيل الإتمام على السيرفر: عند اكتمال الكورس كله تُصدَر الشهادة تلقائيًا
+    CertificateService.instance.reportLessonProgress(courseId: widget.courseId, lessonId: widget.lessonId).then((r) {
+      if (r == null || !mounted) return;
+      final cert = (r['certificateId'] ?? '').toString();
+      if (cert.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          content: const Text('مبروك! تم إصدار شهادتك لإتمام الكورس'),
+          action: SnackBarAction(label: 'شهاداتي', onPressed: () => context.push('/certificates')),
+        ));
+      } else if (r['finalExamRequired'] == true) {
+        // اكتملت الدروس وبقي الاختبار النهائي لإصدار الشهادة
+        final qid = (r['finalQuizId'] ?? '').toString();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 10),
+          content: Text('أكملت كل الدروس! تبقّى الاختبار النهائي (النجاح من ${(r['finalExamPassPercent'] ?? '').toString()}) لإصدار الشهادة.'),
+          action: qid.isEmpty ? null : SnackBarAction(label: 'ابدأ الاختبار', onPressed: () => context.push('/course/${widget.courseId}/quiz/$qid')),
+        ));
+      }
+    }).catchError((e) {
+      // رفض السيرفر (مثل اختبار نصفي غير مُجتاز): نعرض رسالته كما هي
+      if (mounted && e is FirebaseFunctionsException) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 8), content: Text(e.message ?? 'تعذر تسجيل إتمام الدرس')));
+      }
+    });
     _showEndPrompt();
   }
 
@@ -77,8 +121,61 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    PipService.allow(true);
     try { const MethodChannel('masar_app/audio_protection').invokeMethod('blockAudioCapture'); } catch (_) {}
     _load();
+  }
+
+  // مستمعون مُسمّون حتى يمكن فصلهم عند تسليم الـ controller للمشغل المصغّر
+  void _cueListener() {
+    final c = _controller;
+    if (c != null) _updateCue(c);
+  }
+
+  void _endListener() {
+    final c = _controller;
+    if (c != null) _maybeShowEnd(c);
+  }
+
+  void _attachListeners(VideoPlayerController c) {
+    if (_isPreview) c.addListener(_enforcePreviewLimit);
+    c.addListener(_cueListener);
+    c.addListener(_endListener);
+  }
+
+  void _detachListeners(VideoPlayerController c) {
+    c.removeListener(_enforcePreviewLimit);
+    c.removeListener(_cueListener);
+    c.removeListener(_endListener);
+  }
+
+  /// رجوع = تصغير للمشغل المصغّر (لو يوجد فيديو جاهز)، وإلا خروج عادي.
+  void _minimizeAndPop() {
+    _minimize();
+    if (!mounted || _popping) return;
+    // نفعّل canPop أولًا وننتظر إعادة البناء حتى لا يُمنع الخروج اليدوي
+    setState(() => _popping = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.pop();
+    });
+  }
+
+  /// تصغير الدرس: يستمر الصوت ويظهر المشغل المصغّر فوق التطبيق.
+  void _minimize() {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    _progressTimer?.cancel();
+    _urlRefreshTimer?.cancel();
+    _detachListeners(c);
+    PlayerService.instance.minimize(
+      controller: c,
+      courseId: widget.courseId,
+      lessonId: widget.lessonId,
+      title: _lessonTitle,
+    );
+    _handedOff = true;
+    _controller = null;
   }
 
   Future<void> _load() async {
@@ -94,6 +191,29 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         _error = null;
       });
     }
+
+    // عودة من المشغل المصغّر لنفس الدرس: نسترد الـ controller الجاهز بدون تحميل.
+    final adopted = PlayerService.instance.adopt(widget.courseId, widget.lessonId);
+    if (adopted != null && adopted.value.isInitialized) {
+      try {
+        final lessons = await _firestore.getLessons(widget.courseId);
+        for (final l in lessons) {
+          if (l.id == widget.lessonId) {
+            _isPreview = l.isPreview;
+            _captionsEnabled = l.captionsEnabled;
+            _lessonTitle = l.title;
+          }
+        }
+      } catch (_) {}
+      _controller = adopted;
+      _attachListeners(adopted);
+      await adopted.play();
+      if (mounted) setState(() => _loading = false);
+      _progressTimer = Timer.periodic(const Duration(seconds: 10), (_) { _saveProgress().catchError((_) {}); });
+      return;
+    }
+    // فتح درس آخر أثناء وجود مشغل مصغّر لدرس مختلف: نستبدله (سلوك المشغلات المعتاد).
+    if (PlayerService.instance.active) PlayerService.instance.close();
 
     try {
       String videoUrl;
@@ -112,6 +232,17 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
         if (fallback == null) rethrow;
         videoUrl = fallback;
       }
+      _videoUrl = videoUrl;
+      try {
+        final lessons = await _firestore.getLessons(widget.courseId);
+        for (final l in lessons) {
+          if (l.id == widget.lessonId) {
+            _isPreview = l.isPreview;
+            _captionsEnabled = l.captionsEnabled;
+            _lessonTitle = l.title;
+          }
+        }
+      } catch (_) {}
       // قراءة التقدّم اختيارية: فشلها لا يجب أن يمنع التشغيل ولا يظهر كأن الكورس غير مشترى.
       int savedSeconds = 0;
       try {
@@ -125,11 +256,9 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       }
 
       await controller.setPlaybackSpeed(_speed);
-      if (await _isPreviewLesson()) {
-        controller.addListener(_enforcePreviewLimit);
-      }
       // رسالة «استفهم الآن» + «الدرس التالي» بعد انتهاء أي درس (المعاينة أيضًا)
-      controller.addListener(() => _maybeShowEnd(controller));
+      _controller = controller;
+      _attachListeners(controller);
       await controller.play();
 
       if (!mounted) {
@@ -173,12 +302,113 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     return allowed ? R2WorkerService.keyToUrl(lesson.r2Key) : null;
   }
 
-  Future<bool> _isPreviewLesson() async {
-    final lessons = await _firestore.getLessons(widget.courseId);
-    for (final lesson in lessons) {
-      if (lesson.id == widget.lessonId) return lesson.isPreview;
+  // ===== الكابشن (بند 10) =====
+  Future<void> _toggleCaptions() async {
+    if (_ccOn) {
+      setState(() => _ccOn = false);
+      return;
     }
-    return false;
+    if (_cues.isNotEmpty) {
+      setState(() => _ccOn = true);
+      return;
+    }
+    if (_captionsLoading) return;
+    setState(() => _captionsLoading = true);
+    try {
+      final c = await CourseExtrasService.instance.getLessonCaptions(courseId: widget.courseId, lessonId: widget.lessonId);
+      if (c != null) _cues = _parseVtt(c.vtt);
+      if (mounted) {
+        setState(() => _ccOn = _cues.isNotEmpty);
+        if (_cues.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا توجد ترجمة متاحة لهذا الدرس بعد')));
+        }
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تحميل الترجمة')));
+    } finally {
+      if (mounted) setState(() => _captionsLoading = false);
+    }
+  }
+
+  void _updateCue(VideoPlayerController c) {
+    if (!_ccOn || _cues.isEmpty || !mounted) return;
+    final p = c.value.position;
+    var t = '';
+    for (final cue in _cues) {
+      if (p >= cue.start && p < cue.end) {
+        t = cue.text;
+        break;
+      }
+    }
+    if (t != _currentCue) setState(() => _currentCue = t);
+  }
+
+  static List<_VttCue> _parseVtt(String vtt) {
+    final cues = <_VttCue>[];
+    Duration? ts(String s) {
+      final m = RegExp(r'(\d{1,2}):(\d{2})(?::(\d{2}))?[.,](\d{3})').firstMatch(s.trim());
+      if (m == null) return null;
+      final hasH = m.group(3) != null;
+      return Duration(
+        hours: hasH ? int.parse(m.group(1)!) : 0,
+        minutes: int.parse(hasH ? m.group(2)! : m.group(1)!),
+        seconds: int.parse(hasH ? m.group(3)! : m.group(2)!),
+        milliseconds: int.parse(m.group(4)!),
+      );
+    }
+
+    final lines = vtt.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (!line.contains('-->')) continue;
+      final parts = line.split('-->');
+      final start = ts(parts[0]);
+      final end = ts(parts[1]);
+      if (start == null || end == null) continue;
+      final buf = <String>[];
+      i++;
+      while (i < lines.length && lines[i].trim().isNotEmpty) {
+        buf.add(lines[i].trim());
+        i++;
+      }
+      if (buf.isNotEmpty) cues.add(_VttCue(start, end, buf.join('\n')));
+    }
+    return cues;
+  }
+
+  // ===== تنزيل الدرس للمشاهدة أوفلاين (بند 7) =====
+  Future<void> _downloadLesson() async {
+    final url = _videoUrl;
+    if (_downloading || url == null) return;
+    var title = widget.lessonId;
+    try {
+      final lessons = await _firestore.getLessons(widget.courseId);
+      for (final l in lessons) {
+        if (l.id == widget.lessonId) title = l.title;
+      }
+    } catch (_) {}
+    setState(() {
+      _downloading = true;
+      _dlProgress = 0;
+    });
+    try {
+      await DownloadService.instance.download(
+        uid: _uid,
+        key: DownloadService.keyForCourse(widget.courseId, widget.lessonId),
+        kind: 'course',
+        refId: widget.courseId,
+        title: title,
+        url: url,
+        onProgress: (p) {
+          if (mounted) setState(() => _dlProgress = p);
+        },
+      );
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم التنزيل — ستجده في «التحميلات» بالقائمة الجانبية')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر التنزيل. تحقق من الإنترنت وحاول مرة أخرى')));
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
   }
 
   void _enforcePreviewLimit() {
@@ -351,8 +581,15 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
               // الصف العلوي: رجوع + الصوت + السرعة
               Row(
                 children: [
-                  _overlayIcon(Icons.arrow_forward, () => context.pop(), size: 24),
+                  _overlayIcon(Icons.arrow_forward, _minimizeAndPop, size: 24),
                   const Spacer(),
+                  if (_captionsEnabled)
+                    _captionsLoading
+                        ? const Padding(
+                            padding: EdgeInsets.all(10),
+                            child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                          )
+                        : _overlayIcon(_ccOn ? Icons.closed_caption : Icons.closed_caption_off, _toggleCaptions, size: 24, tooltip: 'الترجمة'),
                   _overlayIcon(_volume == 0 ? Icons.volume_off : Icons.volume_up, _showVolumeSheet, size: 22, tooltip: 'الصوت'),
                   TextButton(
                     onPressed: () {
@@ -441,6 +678,22 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
             onTap: _onVideoTap,
             child: AspectRatio(aspectRatio: c.value.aspectRatio, child: VideoPlayer(c)),
           ),
+        // كابشن الدرس (WebVTT من السيرفر) أسفل الفيديو، لا يعترض اللمس
+        if (c != null && c.value.isInitialized && _ccOn && _currentCue.isNotEmpty)
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 12,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                  child: Text(_currentCue, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.35)),
+                ),
+              ),
+            ),
+          ),
         // علامة مائية متحركة (IP + الهاتف + البريد) وأيقونة فهمت أعلى اليمين
         if (c != null && c.value.isInitialized) const Positioned.fill(child: MovingWatermark()),
         if (c != null && c.value.isInitialized) _buildControlsOverlay(c),
@@ -450,7 +703,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           Positioned(
             top: 6,
             right: 6,
-            child: IconButton(icon: const Icon(Icons.arrow_forward, color: Colors.white), onPressed: () => context.pop()),
+            child: IconButton(icon: const Icon(Icons.arrow_forward, color: Colors.white), onPressed: _minimizeAndPop),
           ),
       ],
     );
@@ -459,10 +712,11 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
-    _saveProgress();
+    PipService.allow(false);
+    if (!_handedOff) _saveProgress();
     _progressTimer?.cancel();
     _urlRefreshTimer?.cancel();
-    _controller?.dispose();
+    if (!_handedOff) _controller?.dispose();
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -472,7 +726,14 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   Widget build(BuildContext context) {
     final c = _controller;
 
-    return Scaffold(
+    return PopScope(
+      canPop: _popping,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        // زر الرجوع بنظام أندرويد: صغّر بدل إيقاف الدرس
+        _minimizeAndPop();
+      },
+      child: Scaffold(
       backgroundColor: AppColors.ink,
       body: SafeArea(
         child: Column(
@@ -488,6 +749,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                   children: [
                     IconButton(onPressed: _saveBookmark, icon: const Icon(Icons.bookmark_add_outlined, color: Colors.white), tooltip: 'حفظ علامة'),
                     IconButton(onPressed: _addNote, icon: const Icon(Icons.note_add_outlined, color: Colors.white), tooltip: 'إضافة ملاحظة'),
+                    if (!_isPreview)
+                      _downloading
+                          ? Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white, value: _dlProgress > 0 ? _dlProgress : null)),
+                            )
+                          : IconButton(onPressed: _downloadLesson, icon: const Icon(Icons.download_for_offline_outlined, color: Colors.white), tooltip: 'تنزيل للمشاهدة أوفلاين'),
                   ],
                 ),
               ),
@@ -564,8 +832,16 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
           ],
         ),
       ),
+      ),
     );
   }
+}
+
+class _VttCue {
+  final Duration start;
+  final Duration end;
+  final String text;
+  const _VttCue(this.start, this.end, this.text);
 }
 
 class _SpeedSheet extends StatelessWidget {

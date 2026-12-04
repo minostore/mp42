@@ -1,4 +1,4 @@
-package com.Fahmani
+package com.fahemt
 
 import android.app.Application
 import com.google.firebase.FirebaseApp
@@ -19,7 +19,7 @@ class MasarApplication : Application() {
         if (FirebaseApp.getApps(this).none { it.name == FirebaseApp.DEFAULT_APP_NAME }) {
             val options = FirebaseOptions.Builder()
                 .setApiKey("AIzaSyBVzHAgc-gLC8uVIylT7gpV1HWgaCvINrs")
-                .setApplicationId("1:60922959373:android:b28cad44b8b2dded0fa744")
+                .setApplicationId("1:60922959373:android:6986bb783def9a860fa744")
                 .setProjectId("studio-7708799057-99672")
                 .setGcmSenderId("60922959373")
                 .setStorageBucket("studio-7708799057-99672.firebasestorage.app")

@@ -93,6 +93,7 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
   Future<void> _submit() async {
     if (_front == null) { setState(() => _error = 'أضف صورة الوجه الأمامي للوثيقة'); return; }
     if (_docType != 'passport' && _back == null) { setState(() => _error = 'أضف صورة الوجه الخلفي للوثيقة'); return; }
+    if (_selfie == null) { setState(() => _error = 'أضف صورة وجهك (سيلفي) عشان نقدر نطابقها مع الوثيقة'); return; }
     setState(() { _sending = true; _error = null; });
     try {
       await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('submitIdentityVerification').call<Map<String, dynamic>>({
@@ -133,6 +134,21 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
           : ListView(padding: const EdgeInsets.all(16), children: [
               _statusCard(),
               if (_status == 'none' || _status == 'rejected') ...[
+                const SizedBox(height: 14),
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('وثّق هويتك في 3 خطوات', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                      SizedBox(height: 8),
+                      Text('١. اختار نوع الوثيقة (بطاقة الرقم القومي أو جواز السفر أو رخصة القيادة).', style: TextStyle(height: 1.7, fontSize: 13)),
+                      Text('٢. ارفع صورة واضحة للوجه الأمامي والخلفي للبطاقة، وصورة وجهك (سيلفي).', style: TextStyle(height: 1.7, fontSize: 13)),
+                      Text('٣. فريق فهمت بيراجع الطلب ويأكد التوثيق، وبتوصلك النتيجة في الإشعارات.', style: TextStyle(height: 1.7, fontSize: 13)),
+                      SizedBox(height: 6),
+                      Text('التوثيق مطلوب لإنشاء أول مجموعة أو رفع أول كورس أو تقديم أول عرض تفهيم.', style: TextStyle(height: 1.7, fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    ]),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 const Text('نوع الوثيقة', style: TextStyle(fontWeight: FontWeight.w900)),
                 const SizedBox(height: 8),
@@ -144,7 +160,7 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
                 const SizedBox(height: 12),
                 _slot('الوجه الأمامي', _front, () => _choose((d) => _front = d)),
                 if (_docType != 'passport') _slot('الوجه الخلفي', _back, () => _choose((d) => _back = d)),
-                _slot('صورة شخصية (اختياري)', _selfie, () => _choose((d) => _selfie = d, front: true)),
+                _slot('صورة وجهك (سيلفي)', _selfie, () => _choose((d) => _selfie = d, front: true)),
                 const SizedBox(height: 6),
                 const Text('الصور تُرسل بشكل مشفّر ويراجعها فريق فهمت فقط، ولا تظهر لأي مستخدم.', style: TextStyle(color: AppColors.muted, height: 1.6)),
                 if (_error != null)

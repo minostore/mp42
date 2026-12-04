@@ -1,4 +1,4 @@
-package com.Fahmani
+package com.fahemt
 
 import android.content.Intent
 import android.media.MediaCodec
@@ -44,6 +44,30 @@ class MainActivity : FlutterActivity() {
         applyProtection()
     }
 
+    // ===== نافذة مصغرة (Picture-in-Picture) =====
+    @Volatile private var pipAllowed = false
+    private var pipChannel: MethodChannel? = null
+
+    private fun enterPip(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        return try {
+            val params = android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(android.util.Rational(9, 16))
+                .build()
+            enterPictureInPictureMode(params)
+        } catch (_: Throwable) { false }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipAllowed) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipChannel?.invokeMethod("pipChanged", isInPictureInPictureMode)
+    }
+
     /** يضع FLAG_SECURE إلا أثناء تسجيل فهمت نفسه. */
     private fun applyProtection() {
         if (ScreenRecordService.instance?.recording == true || recordingStarting) disableScreenProtection()
@@ -69,6 +93,46 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "diagnostics" -> result.success(pluginReport)
+                else -> result.notImplemented()
+            }
+        }
+
+        pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fahmt/pip").also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "allow" -> { pipAllowed = call.argument<Boolean>("on") == true; result.success(true) }
+                    "enter" -> result.success(enterPip())
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        // تثبيت تحديث APK تم تنزيله داخل التطبيق (بدون مكتبات خارجية)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fahmt/installer").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "install" -> {
+                    try {
+                        val path = call.argument<String>("path") ?: ""
+                        val f = File(path)
+                        if (!f.exists()) { result.success("missing"); return@setMethodCallHandler }
+                        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                            val i = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + packageName))
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(i)
+                            result.success("needPermission")
+                            return@setMethodCallHandler
+                        }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", f)
+                        val i = Intent(Intent.ACTION_VIEW)
+                        i.setDataAndType(uri, "application/vnd.android.package-archive")
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        result.success("started")
+                    } catch (e: Throwable) {
+                        result.error("INSTALL_FAILED", e.message, null)
+                    }
+                }
+                "canInstall" -> result.success(Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())
                 else -> result.notImplemented()
             }
         }
