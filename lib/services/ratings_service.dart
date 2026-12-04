@@ -42,6 +42,7 @@ class RatingsService {
     int mufhemStars = 0,
     String qualityComment = '',
     String mufhemComment = '',
+    bool hideName = false,
   }) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw Exception('يجب تسجيل الدخول أولاً');
@@ -52,6 +53,7 @@ class RatingsService {
       if (mufhemStars > 0) 'mufhemStars': mufhemStars,
       if (qualityComment.trim().isNotEmpty) 'courseComment': qualityComment.trim(),
       if (mufhemComment.trim().isNotEmpty) 'mufhemComment': mufhemComment.trim(),
+      if (hideName) 'hideName': true,
     };
     await _fn.httpsCallable('submitRating').call<Map<String, dynamic>>(payload);
   }
