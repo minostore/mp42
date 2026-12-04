@@ -1,6 +1,8 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import '../widgets/smart_image.dart';
 import 'package:flutter/material.dart';
+
+import '../widgets/rating_inline.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/course.dart';
@@ -152,14 +154,10 @@ class _FavoriteCourseCard extends StatelessWidget {
                     const SizedBox(height: 8),
                     Row(
                       children: [
-                        const Icon(
-                          Icons.star,
-                          size: 16,
-                          color: Colors.amber,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          course.rating.toStringAsFixed(1),
+                        RatingInline(
+                          rating: course.rating,
+                          count: course.ratingCount,
+                          iconSize: 16,
                           style: const TextStyle(fontSize: 12),
                         ),
                         const Spacer(),

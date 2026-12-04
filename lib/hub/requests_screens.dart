@@ -10,6 +10,7 @@ import '../services/gender_rules.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
+import '../widgets/rating_prompt_card.dart';
 import '../widgets/identity_gate.dart';
 import 'hub_common.dart';
 
@@ -306,6 +307,14 @@ class RequestDetailScreen extends StatelessWidget {
                           label: const Text('دخول المحاضرة'),
                         ),
                       ),
+                    // صاحب الاستفهام: تقييم الجلسة بعد انتهائها (اختياري، بنود 45-48)
+                    if (isOwner && status == 'completed')
+                      RatingPromptCard(
+                        kind: 'session',
+                        istifhamId: requestId,
+                        mufhemId: (r['mufhemId'] ?? '').toString(),
+                        mufhemName: (r['mufhemName'] ?? '').toString(),
+                      ),
                     // صاحب الاستفهام: العروض المقدمة
                     if (isOwner && status == 'active') ...[
                       const SizedBox(height: 18),
@@ -492,7 +501,10 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
       context.pop();
     } catch (e) {
       if (mounted && await showIdentityRequiredIfNeeded(context, e, deniedCounts: true)) return;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل إرسال العرض: $e')));
+      final blocked = GenderRules.serverBlockMessage(e);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(blocked ?? 'فشل إرسال العرض: $e')));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

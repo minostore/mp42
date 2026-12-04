@@ -118,6 +118,27 @@ class AccountTab extends StatelessWidget {
                 leading: const Icon(Icons.logout, color: AppColors.coral),
                 title: const Text('تسجيل الخروج', style: TextStyle(color: AppColors.coral)),
                 onTap: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('تسجيل الخروج', textAlign: TextAlign.center),
+                      content: const Text(
+                        'هل تريد تسجيل الخروج من حسابك؟',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(height: 1.6, fontWeight: FontWeight.w700),
+                      ),
+                      actionsAlignment: MainAxisAlignment.center,
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          style: FilledButton.styleFrom(backgroundColor: AppColors.coral),
+                          child: const Text('تسجيل الخروج'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
                   await AuthService().signOut();
                   if (context.mounted) context.go('/login');
                 },

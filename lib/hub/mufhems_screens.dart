@@ -12,6 +12,9 @@ import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
 import '../services/api_functions.dart';
+import '../services/gender_rules.dart';
+import '../widgets/rating_inline.dart';
+import '../widgets/ratings_section.dart';
 import '../widgets/verified_badge.dart';
 import 'hub_common.dart';
 
@@ -27,6 +30,16 @@ class MufhemsScreen extends StatefulWidget {
 
 class _MufhemsScreenState extends State<MufhemsScreen> {
   String _q = '';
+  Viewer? _viewer;
+
+  @override
+  void initState() {
+    super.initState();
+    // بند 50: المستفهم لا يرى المفهمين من الجنس الآخر (فلتر صامت)
+    GenderRules.viewer().then((v) {
+      if (mounted) setState(() => _viewer = v);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +64,7 @@ class _MufhemsScreenState extends State<MufhemsScreen> {
                 // كل المفهمين يظهرون (اعتماد الصورة لا يخفي الحساب)؛ المحظورون فقط يُستثنون
                 if (m['status'] == 'banned' || m['isBanned'] == true) return false;
                 if (m['role'] == 'mustafhem') return false; // حوّل حسابه لمستفهم
+                if (_viewer?.hides((m['gender'] ?? '').toString()) ?? false) return false;
                 if (_q.isEmpty) return true;
                 return '${m['fullName'] ?? m['name']} ${m['specialization']}'.contains(_q);
               }).toList();
@@ -134,6 +148,7 @@ class MufhemProfileScreen extends StatelessWidget {
                 },
               ),
             ),
+            RatingsSection(mufhemId: mufhemId),
           ]);
         },
       ),
@@ -151,6 +166,31 @@ class PortfolioScreen extends StatefulWidget {
 
 class _PortfolioScreenState extends State<PortfolioScreen> {
   CategoryChoice _cat = const CategoryChoice();
+  Viewer? _viewer;
+  Map<String, String> _genders = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadViewer();
+  }
+
+  Future<void> _loadViewer() async {
+    final v = await GenderRules.viewer();
+    Map<String, String> genders = const {};
+    if (v != null && v.isMustafhem && v.gender.isNotEmpty) {
+      try {
+        genders = await GenderRules.mufhemGenders();
+      } catch (_) {
+        genders = const {};
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _viewer = v;
+      _genders = genders;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -162,7 +202,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         builder: (context, snap) {
           if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: friendlyError(snap.error));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final all = snap.data!.docs.toList()
+          final all = snap.data!.docs.where((d) => !(_viewer?.hides(_genders[(d.data()['mufhemId'] ?? '').toString()] ?? '') ?? false)).toList()
             ..sort((a, b) => (parseDate(b['createdAt']) ?? DateTime(2000)).compareTo(parseDate(a['createdAt']) ?? DateTime(2000)));
           final shown = all.where((d) => _cat.matches(d.data())).toList();
           return Column(children: [
@@ -384,7 +424,6 @@ class _PublicWorksCoursesState extends State<_PublicWorksCourses> {
         final d = snap.data!;
         final works = (d['works'] is List) ? (d['works'] as List).whereType<Map>().toList() : <Map>[];
         final courses = (d['courses'] is List) ? (d['courses'] as List).whereType<Map>().toList() : <Map>[];
-        final reviews = (d['reviews'] is List) ? (d['reviews'] as List).whereType<Map>().toList() : <Map>[];
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (works.isEmpty) const EmptyHint(icon: Icons.video_library_outlined, text: 'لا توجد أعمال منشورة بعد'),
           for (final w in works)
@@ -421,11 +460,6 @@ class _PublicWorksCoursesState extends State<_PublicWorksCourses> {
                 trailing: const Icon(Icons.chevron_left),
               ),
             ),
-          const SizedBox(height: 20),
-          const Text('تقييمات المستفهمين', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 8),
-          if (reviews.isEmpty) const EmptyHint(icon: Icons.star_border_rounded, text: 'لا توجد تقييمات بعد'),
-          for (final r in reviews) _ReviewTile(review: r),
         ]);
       },
     );
@@ -451,7 +485,7 @@ class _RatingSummary extends StatelessWidget {
           ),
         const SizedBox(width: 6),
         Text(
-          count > 0 ? '${rating.toStringAsFixed(1)} ($count تقييم)' : 'لا تقييمات بعد',
+          count > 0 ? '${rating.toStringAsFixed(1)} ($count تقييم)' : kNoRatingText,
           style: const TextStyle(color: AppColors.muted, fontSize: 12.5, fontWeight: FontWeight.w700),
         ),
       ],
@@ -459,34 +493,3 @@ class _RatingSummary extends StatelessWidget {
   }
 }
 
-/// بطاقة تقييم واحد من مستفهم (نجوم + تعليق + تاريخ).
-class _ReviewTile extends StatelessWidget {
-  final Map review;
-  const _ReviewTile({required this.review});
-
-  @override
-  Widget build(BuildContext context) {
-    final rating = (review['rating'] is num) ? (review['rating'] as num).toInt() : 0;
-    final comment = (review['comment'] ?? '').toString();
-    final created = DateTime.tryParse((review['createdAt'] ?? '').toString());
-    final date = created == null ? '' : '${created.year}/${created.month.toString().padLeft(2, '0')}/${created.day.toString().padLeft(2, '0')}';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            for (var i = 1; i <= 5; i++)
-              Icon(i <= rating ? Icons.star_rounded : Icons.star_border_rounded, color: AppColors.gold, size: 17),
-            const Spacer(),
-            if (date.isNotEmpty) Text(date, style: const TextStyle(color: AppColors.muted, fontSize: 11)),
-          ]),
-          if (comment.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(comment, style: const TextStyle(fontSize: 13, height: 1.6)),
-          ] else
-            const Padding(padding: EdgeInsets.only(top: 6), child: Text('تقييم بدون تعليق', style: TextStyle(color: AppColors.muted, fontSize: 12))),
-        ]),
-      ),
-    );
-  }
-}
