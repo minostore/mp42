@@ -1,6 +1,10 @@
 import '../widgets/course_progress.dart';
 import '../widgets/course_validity.dart';
 import 'package:flutter/material.dart';
+
+import '../services/certificate_service.dart';
+import '../widgets/rating_inline.dart';
+import '../widgets/rating_prompt_card.dart';
 import '../widgets/smart_image.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -102,7 +106,12 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                         children: [
                           Text(course.title, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 21)),
                           if (purchased)
-                            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [CourseProgressBar(courseId: course.id), CourseValidityCountdown(courseId: course.id), CourseRefundSection(courseId: course.id)])
+                            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              CourseProgressBar(courseId: course.id),
+                              CourseValidityCountdown(courseId: course.id),
+                              CourseRefundSection(courseId: course.id),
+                              CourseRatingBlock(courseId: course.id, instructorId: course.instructorId, instructorName: course.instructorName),
+                            ])
                           else
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
@@ -112,8 +121,8 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                           Text('المفهّم: ${course.instructorName.isEmpty ? 'مفهّم' : course.instructorName}', style: const TextStyle(color: AppColors.muted, fontSize: 13)),
                           const SizedBox(height: 14),
                           Row(children: [
-                            const Icon(Icons.star, color: AppColors.gold, size: 15),
-                            Text(' ${course.rating}   ', style: const TextStyle(fontWeight: FontWeight.w700)),
+                            RatingInline(rating: course.rating, count: course.ratingCount, iconSize: 15, style: const TextStyle(fontWeight: FontWeight.w700)),
+                            const SizedBox(width: 8),
                             Text('${course.studentsCount} طالب   ', style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
                             Text(course.durationLabel, style: const TextStyle(color: AppColors.muted, fontSize: 12.5)),
                           ]),
@@ -153,7 +162,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                         const SizedBox(height: 5),
                                         StreamBuilder<QuerySnapshot<Map<String,dynamic>>>(
                                           stream: FirebaseFirestore.instance.collection('users').doc(course.instructorId).collection('followers').snapshots(),
-                                          builder: (_, fs) => Text('${fs.data?.docs.length ?? 0} متابع  •  تقييم ${teacher.rating.toStringAsFixed(1)}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+                                          builder: (_, fs) => Text('${fs.data?.docs.length ?? 0} متابع  •  ${teacher.rating > 0 ? 'تقييم ${teacher.rating.toStringAsFixed(1)}' : kNoRatingText}', style: const TextStyle(fontSize: 11, color: AppColors.muted)),
                                         ),
                                       ])),
                                       Column(mainAxisSize: MainAxisSize.min, children: [
@@ -318,6 +327,46 @@ class _CourseFilesSection extends StatelessWidget {
             ),
         ]);
       },
+    );
+  }
+}
+
+/// بطاقة تقييم الكورس: تظهر فقط بعد صدور شهادة إتمام الكورس (بنود 45-48).
+class CourseRatingBlock extends StatefulWidget {
+  final String courseId;
+  final String instructorId;
+  final String instructorName;
+  const CourseRatingBlock({super.key, required this.courseId, required this.instructorId, required this.instructorName});
+  @override
+  State<CourseRatingBlock> createState() => _CourseRatingBlockState();
+}
+
+class _CourseRatingBlockState extends State<CourseRatingBlock> {
+  bool? _eligible;
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    try {
+      final list = await CertificateService.instance.myCertificates();
+      if (mounted) setState(() => _eligible = list.any((c) => c.courseId == widget.courseId));
+    } catch (_) {
+      if (mounted) setState(() => _eligible = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_eligible != true) return const SizedBox.shrink();
+    return RatingPromptCard(
+      kind: 'course',
+      courseId: widget.courseId,
+      mufhemId: widget.instructorId,
+      mufhemName: widget.instructorName,
     );
   }
 }
