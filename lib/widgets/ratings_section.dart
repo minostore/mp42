@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/ratings_service.dart';
 import '../theme/app_theme.dart';
 import 'rating_inline.dart';
+import 'smart_image.dart';
 
 /// قسم التقييمات: المتوسط + عدد التقييمات + تعليقات المستفهمين (مع اسم صاحب التعليق authorName).
 /// بيشتغل للمفهم (mufhemId) أو للكورس (courseId) عبر getRatings.
@@ -68,6 +69,10 @@ class _RatingsSectionState extends State<RatingsSection> {
                 padding: const EdgeInsets.all(12),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
+                    if ((c['authorAvatar'] ?? '').toString().isNotEmpty) ...[
+                      CircleAvatar(radius: 16, backgroundColor: AppColors.paperDim, backgroundImage: smartImageProvider(c['authorAvatar'].toString())),
+                      const SizedBox(width: 8),
+                    ],
                     for (var i = 1; i <= 5; i++)
                       Icon(
                         i <= ((c['stars'] is num) ? (c['stars'] as num).toInt() : 0) ? Icons.star_rounded : Icons.star_border_rounded,

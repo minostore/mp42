@@ -121,6 +121,7 @@ Future<bool?> showRatingSheet(
   final qualityComment = TextEditingController();
   final mufhemComment = TextEditingController();
   var saving = false;
+  var hideName = false;
   final isCourse = kind == 'course';
   final label = isCourse ? 'الكورس' : 'الجلسة';
 
@@ -169,7 +170,15 @@ Future<bool?> showRatingSheet(
               maxLength: 300,
               decoration: const InputDecoration(labelText: 'تعليق على المفهم (اختياري)', border: OutlineInputBorder()),
             ),
-            const SizedBox(height: 14),
+            CheckboxListTile(
+              value: hideName,
+              onChanged: saving ? null : (v) => setLocal(() => hideName = v ?? false),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('اخفى اسمي من التعليق'),
+            ),
+            const SizedBox(height: 10),
             Row(children: [
               Expanded(
                 child: OutlinedButton(
@@ -193,6 +202,7 @@ Future<bool?> showRatingSheet(
                               mufhemStars: mufhem,
                               qualityComment: qualityComment.text,
                               mufhemComment: mufhemComment.text,
+                              hideName: hideName,
                             );
                             if (ctx.mounted) Navigator.pop(ctx, true);
                           } catch (e) {
