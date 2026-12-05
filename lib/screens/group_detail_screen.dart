@@ -10,6 +10,7 @@ import '../services/api_functions.dart';
 import '../services/error_center.dart';
 import '../services/course_extras_service.dart';
 import '../hub/hub_common.dart';
+import '../widgets/group_plan_change_sheet.dart';
 import 'group_manage.dart';
 
 /// داخل المجموعة: الفيديوهات، ملفات PDF، الاختبارات، الجلسات المباشرة والمسجلة. كل شيء يُفتح داخل التطبيق.
@@ -126,8 +127,24 @@ class _SubscriptionBanner extends StatelessWidget {
         final d = s.data;
         if (d == null) return const SizedBox.shrink();
         final state = (d['state'] ?? '').toString();
-        if (state != 'grace' && state != 'readonly' && state != 'suspended') return const SizedBox.shrink();
         final sub = d['subscription'];
+        // اشتراك مدفوع ساري: المالك يقدر يغيّر الشريحة (ترقية أو تخفيض) من داخل التطبيق
+        if (state == 'active') {
+          final planId = (sub is Map ? (sub['planId'] ?? '') : '').toString();
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Row(children: [
+              const Icon(Icons.swap_horiz, size: 18, color: AppColors.muted),
+              const SizedBox(width: 6),
+              const Expanded(child: Text('شريحة اشتراك المجموعة', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
+              OutlinedButton(
+                onPressed: () => showGroupPlanChangeSheet(context, groupId: groupId, currentPlanId: planId),
+                child: const Text('تغيير الشريحة'),
+              ),
+            ]),
+          );
+        }
+        if (state != 'grace' && state != 'readonly' && state != 'suspended') return const SizedBox.shrink();
         final periodEnd = (sub is Map && sub['periodEnd'] is num) ? (sub['periodEnd'] as num).toInt() : 0;
         final end = periodEnd > 0 ? DateTime.fromMillisecondsSinceEpoch(periodEnd) : null;
         final endLabel = end == null ? '' : ' (${end.year}/${end.month.toString().padLeft(2, '0')}/${end.day.toString().padLeft(2, '0')})';
