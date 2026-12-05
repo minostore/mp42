@@ -35,6 +35,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
   bool _loading = true;
   bool _busy = false;
   String? _msg;
+  String? _info;
   PickedReceipt? _receipt;
   String? _paymentId; // دفعة اتعملت وبانتظار إيصال صالح
 
@@ -93,7 +94,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
       setState(() => _msg = 'لازم ترفع صورة إيصال الدفع قبل إتمام الشراء');
       return;
     }
-    setState(() { _busy = true; _msg = null; });
+    setState(() { _busy = true; _msg = null; _info = null; });
     try {
       // إعادة المحاولة: نفس الدفعة ببيانات إيصال جديد (مفيش دفعة جديدة)
       var pid = _paymentId ?? '';
@@ -121,15 +122,58 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
         }
         final r = await PaymentReceiptService.instance.upload(pid, rc);
         if (!mounted) return;
-        if (r.needsRetry) {
+        if (r.needsNewOrder) {
+          // الطلب اتقفل على السيرفر (mismatch): إعادة المحاولة لازم تبقى طلب جديد
           setState(() {
             _msg = r.display;
-            _receipt = null; // لازم إيصال جديد
+            _paymentId = null;
+            _receipt = null;
+            _info = null;
           });
           return;
         }
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.display)));
-        Navigator.pop(context, r.paymentConfirmed);
+        if (r.needsRetry) {
+          // نفس الطلب: المستخدم يرفع إيصال تاني
+          setState(() {
+            _msg = r.display;
+            _receipt = null;
+          });
+          return;
+        }
+        if (r.paymentConfirmed) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.display)));
+          Navigator.pop(context, true);
+          return;
+        }
+        // الإيصال مقبول والدفع لسه pending_verification → متابعة الحالة من السيرفر
+        setState(() {
+          _msg = null;
+          _info = 'تم رفع الإيصال، بانتظار تأكيد الدفع...';
+        });
+        final st = await PaymentReceiptService.instance.awaitPaymentStatus(
+          pid,
+          onAttempt: (n) {
+            if (mounted) setState(() => _info = 'تم رفع الإيصال، بانتظار تأكيد الدفع... ($n)');
+          },
+        );
+        if (!mounted) return;
+        if (st.completed) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تأكيد الدفع')));
+          Navigator.pop(context, true);
+          return;
+        }
+        if (st.mismatch) {
+          setState(() {
+            _msg = st.display.isNotEmpty ? st.display : ReceiptResult.mismatchFallback;
+            _paymentId = null;
+            _receipt = null;
+            _info = null;
+          });
+          return;
+        }
+        setState(() => _info = null);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('الإيصال اتسجل، والدفع قيد المراجعة. الكورس هيتفعّل بعد التأكيد.')));
+        Navigator.pop(context, false);
         return;
       }
       if (!mounted) return;
@@ -195,6 +239,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
                     ReceiptPickerField(value: _receipt, onChanged: (v) => setState(() => _receipt = v)),
                   ],
                   if (_msg != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_msg!, style: const TextStyle(color: Color(0xFFDC2626)))),
+                  if (_info != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_info!, style: const TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.w700))),
                   const SizedBox(height: 14),
                   SizedBox(
                     width: double.infinity,
