@@ -8,11 +8,11 @@ import 'identity_gate.dart';
 /// تغيير شريحة اشتراك المجموعة (ترقية أو تخفيض) بنفس منطق الويب:
 /// تحذير بإلغاء الأيام المتبقية → تأكيد السعر الكامل → الدفع من المحفظة عبر upgradeGroupPlan.
 /// السعر والخصم من السيرفر؛ التطبيق لا يحسب فلوس.
-Future<bool> showGroupPlanChangeSheet(BuildContext context, {required String groupId, String currentPlanId = ''}) async {
+Future<bool> showGroupPlanChangeSheet(BuildContext context, {required String groupId, String currentPlanId = '', String renewPlanId = ''}) async {
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => _PlanChangeSheet(groupId: groupId, currentPlanId: currentPlanId),
+    builder: (_) => _PlanChangeSheet(groupId: groupId, currentPlanId: currentPlanId, renewPlanId: renewPlanId),
   );
   return ok == true;
 }
@@ -20,7 +20,8 @@ Future<bool> showGroupPlanChangeSheet(BuildContext context, {required String gro
 class _PlanChangeSheet extends StatefulWidget {
   final String groupId;
   final String currentPlanId;
-  const _PlanChangeSheet({required this.groupId, required this.currentPlanId});
+  final String renewPlanId;
+  const _PlanChangeSheet({required this.groupId, required this.currentPlanId, this.renewPlanId = ''});
   @override
   State<_PlanChangeSheet> createState() => _PlanChangeSheetState();
 }
@@ -50,6 +51,16 @@ class _PlanChangeSheetState extends State<_PlanChangeSheet> {
   }
 
   static String _money(num v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+
+  Map? _tierById(String id) {
+    if (id.isEmpty) return null;
+    for (final t in _tiers) {
+      if ((t['id'] ?? '').toString() == id) return t;
+    }
+    return null;
+  }
+
+  String _tierLabel(Map t) => '${t['students'] ?? ''} طالب / ${t['gb'] ?? ''} جيجا';
 
   /// خطوة 1: تحذير إلغاء الأيام المتبقية.
   Future<bool> _stepOne() async {
@@ -136,6 +147,18 @@ class _PlanChangeSheetState extends State<_PlanChangeSheet> {
                     'الشهر الجديد يبدأ من اليوم، والأيام المتبقية من الشريحة الحالية تُلغى ولا تُسترد قيمتها.',
                     style: TextStyle(fontSize: 12.5, color: AppColors.muted),
                   ),
+                  if (_tierById(widget.currentPlanId) != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('شريحتك الحالية: ${_tierLabel(_tierById(widget.currentPlanId)!)}',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    ),
+                  if (_tierById(widget.renewPlanId) != null && widget.renewPlanId != widget.currentPlanId)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text('التجديد التلقائي حالياً على: ${_tierLabel(_tierById(widget.renewPlanId)!)}',
+                          style: const TextStyle(fontSize: 12.5, color: AppColors.muted)),
+                    ),
                   if (_discountPct > 0)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
@@ -159,7 +182,9 @@ class _PlanChangeSheetState extends State<_PlanChangeSheet> {
                         subtitle: Text('${t['students'] ?? ''} طالب • ${t['gb'] ?? ''} جيجا تخزين'),
                         trailing: (t['id'] ?? '').toString() == widget.currentPlanId
                             ? const Chip(label: Text('الحالية', style: TextStyle(fontSize: 11)))
-                            : const Icon(Icons.chevron_left),
+                            : (t['id'] ?? '').toString() == widget.renewPlanId && widget.renewPlanId != widget.currentPlanId
+                                ? const Chip(label: Text('التجديد التلقائي', style: TextStyle(fontSize: 11)))
+                                : const Icon(Icons.chevron_left),
                         onTap: _busy ? null : () => _pick(t),
                       ),
                     ),
