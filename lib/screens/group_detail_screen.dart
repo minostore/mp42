@@ -130,7 +130,11 @@ class _SubscriptionBanner extends StatelessWidget {
         final sub = d['subscription'];
         // اشتراك مدفوع ساري: المالك يقدر يغيّر الشريحة (ترقية أو تخفيض) من داخل التطبيق
         if (state == 'active') {
-          final planId = (sub is Map ? (sub['planId'] ?? '') : '').toString();
+          // subscription.planId = الشريحة الحالية؛ و«trial» في الأسبوع المجاني معناها مفيش شريحة حالية.
+          final subMap = sub is Map ? sub : const {};
+          final isTrial = subMap['trial'] == true || (subMap['planId'] ?? '').toString() == 'trial';
+          final planId = isTrial ? '' : (subMap['planId'] ?? '').toString();
+          final renewPlanId = (subMap['renewPlanId'] ?? '').toString();
           return Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Row(children: [
@@ -138,7 +142,7 @@ class _SubscriptionBanner extends StatelessWidget {
               const SizedBox(width: 6),
               const Expanded(child: Text('شريحة اشتراك المجموعة', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
               OutlinedButton(
-                onPressed: () => showGroupPlanChangeSheet(context, groupId: groupId, currentPlanId: planId),
+                onPressed: () => showGroupPlanChangeSheet(context, groupId: groupId, currentPlanId: planId, renewPlanId: renewPlanId),
                 child: const Text('تغيير الشريحة'),
               ),
             ]),
