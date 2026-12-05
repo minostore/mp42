@@ -26,10 +26,11 @@ class AppDrawer extends StatelessWidget {
           onTap: () => go(route),
         );
 
-    Widget web(IconData icon, String label, String path) => ListTile(
+    Widget web(IconData icon, String label, String path, {String? subtitle}) => ListTile(
           dense: true,
           leading: Icon(icon, color: AppColors.muted),
           title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+          subtitle: subtitle == null ? null : Text(subtitle, style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
           onTap: () {
             Navigator.pop(context);
             openWebPage(context, path);
@@ -72,7 +73,7 @@ class AppDrawer extends StatelessWidget {
               ),
               // أعلى «المزيد»: حسابي ثم المحفظة مباشرة تحته
               item(Icons.person_outline, 'حسابي', '/account'),
-              web(Icons.account_balance_wallet_outlined, 'المحفظة', '/wallet'),
+              web(Icons.account_balance_wallet_outlined, 'المحفظة', '/wallet', subtitle: 'الشحن والسحب على صفحة الويب'),
               item(Icons.groups_outlined, 'المجموعات', '/groups'),
               item(Icons.favorite_border, 'المفضلة', '/favorites'),
               item(Icons.download_for_offline_outlined, 'التحميلات', '/downloads'),
