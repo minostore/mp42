@@ -36,6 +36,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
   bool _busy = false;
   String? _msg;
   PickedReceipt? _receipt;
+  String? _paymentId; // دفعة اتعملت وبانتظار إيصال صالح
 
   @override
   void initState() {
@@ -88,25 +89,51 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
       setState(() => _msg = 'اكتب رقم الحساب/الهاتف الذي دفعت منه');
       return;
     }
+    if (_method != 'balance' && _receipt == null) {
+      setState(() => _msg = 'لازم ترفع صورة إيصال الدفع قبل إتمام الشراء');
+      return;
+    }
     setState(() { _busy = true; _msg = null; });
     try {
-      final res = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('purchaseCourse').call<Map<String, dynamic>>({
-        'courseId': widget.course.id,
-        'paymentMethod': _method,
-        if (_method != 'balance') 'phone': _phone.text.trim(),
-        'source': 'app',
-      });
-      final pending = res.data['pending'] == true;
-      // إيصال الدفع (اختياري): يُرفع بعد إنشاء الدفعة ولا يُفشل الشراء لو تعذّر
-      var receiptNote = '';
-      final rc = _receipt;
-      if (rc != null && _method != 'balance') {
-        final pid = (res.data['paymentId'] ?? res.data['id'] ?? res.data['orderId'] ?? '').toString();
-        final ok = pid.isNotEmpty && await PaymentReceiptService.instance.upload(pid, rc);
-        receiptNote = ok ? ' وتم إرفاق الإيصال' : ' (تعذر إرفاق الإيصال، يمكنك إرساله لاحقًا)';
+      // إعادة المحاولة: نفس الدفعة ببيانات إيصال جديد (مفيش دفعة جديدة)
+      var pid = _paymentId ?? '';
+      // لو فيه دفعة اتعملت قبل كده، فهي مستنية إيصال صالح مهما كانت الطريقة
+      var needsReceipt = pid.isNotEmpty || _method != 'balance';
+      var pending = false;
+      if (pid.isEmpty) {
+        final res = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('purchaseCourse').call<Map<String, dynamic>>({
+          'courseId': widget.course.id,
+          'paymentMethod': _method,
+          if (_method != 'balance') 'phone': _phone.text.trim(),
+          'source': 'app',
+        });
+        pending = res.data['pending'] == true;
+        pid = (res.data['paymentId'] ?? res.data['id'] ?? res.data['orderId'] ?? '').toString();
+        // needsReceipt من السيرفر هو المرجع؛ لو مش موجود نعتبر أي دفع خارجي محتاج إيصال
+        needsReceipt = res.data.containsKey('needsReceipt') ? res.data['needsReceipt'] == true : _method != 'balance';
+        if (needsReceipt) _paymentId = pid;
+      }
+      if (needsReceipt) {
+        final rc = _receipt;
+        if (pid.isEmpty || rc == null) {
+          if (mounted) setState(() => _msg = 'تم إنشاء طلب الدفع لكن لم يتم إرفاق الإيصال بعد. ارفع صورة الإيصال وأعد المحاولة (الكورس لن يُفعَّل قبل التحقق من الدفع).');
+          return;
+        }
+        final r = await PaymentReceiptService.instance.upload(pid, rc);
+        if (!mounted) return;
+        if (r.needsRetry) {
+          setState(() {
+            _msg = r.display;
+            _receipt = null; // لازم إيصال جديد
+          });
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.display)));
+        Navigator.pop(context, r.paymentConfirmed);
+        return;
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text((pending ? 'تم استلام طلبك، سيُفعَّل الكورس بعد التحقق من الدفع' : 'تم شراء الكورس بنجاح') + receiptNote)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pending ? 'تم استلام طلبك، سيُفعَّل الكورس بعد التحقق من الدفع' : 'تم شراء الكورس بنجاح')));
       Navigator.pop(context, true);
     } on FirebaseFunctionsException catch (e) {
       if (mounted) setState(() => _msg = e.message ?? 'تعذر إتمام الشراء');
@@ -142,7 +169,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
                     contentPadding: EdgeInsets.zero,
                     value: 'balance',
                     groupValue: _method,
-                    onChanged: (v) => setState(() => _method = v!),
+                    onChanged: (v) => setState(() { _method = v!; _paymentId = null; _receipt = null; _msg = null; }),
                     title: const Text('رصيد المحفظة'),
                     subtitle: Text('رصيدك: ${_balance.toStringAsFixed(2)} جنيه'),
                   ),
@@ -151,7 +178,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
                       contentPadding: EdgeInsets.zero,
                       value: m['id'].toString(),
                       groupValue: _method,
-                      onChanged: (v) => setState(() => _method = v!),
+                      onChanged: (v) => setState(() { _method = v!; _paymentId = null; _receipt = null; _msg = null; }),
                       title: Text((m['name'] ?? m['id']).toString()),
                     ),
                   if (sel != null) ...[
@@ -173,7 +200,7 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
                     width: double.infinity,
                     child: FilledButton(
                       onPressed: _busy ? null : _buy,
-                      child: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('تأكيد الشراء'),
+                      child: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(_paymentId != null ? 'إعادة المحاولة' : 'تأكيد الشراء'),
                     ),
                   ),
                 ]),

@@ -7,13 +7,49 @@ import 'package:http/http.dart' as http;
 
 import 'api_functions.dart';
 
-/// إيصال دفع مختار (صورة أو PDF حتى 8MB) قبل رفعه.
+/// إيصال دفع مختار (صورة فقط: jpg/png/webp/heic، حتى 8MB) قبل رفعه.
 class PickedReceipt {
   final String name;
   final String contentType;
   final Uint8List bytes;
   const PickedReceipt({required this.name, required this.contentType, required this.bytes});
-  bool get isPdf => contentType == 'application/pdf';
+}
+
+/// رد السيرفر بعد ربط الإيصال: {receiptStatus, paymentStatus, message}.
+class ReceiptResult {
+  final bool uploaded; // اتربط الإيصال فعلًا على الدفعة
+  final String receiptStatus;
+  final String paymentStatus;
+  final String message;
+  final String? error; // فشل شبكة/رفع قبل ما السيرفر يرد
+  const ReceiptResult({required this.uploaded, this.receiptStatus = '', this.paymentStatus = '', this.message = '', this.error});
+
+  static const mismatchFallback = 'هناك خطأ في رقم المحفظة أو إيصال الدفع ... من فضلك راجع بياناتك وقم بإعادة المحاولة';
+  static const unreadableText = 'الإيصال غير واضح، من فضلك أعد تصوير الإيصال بشكل أوضح وأعد المحاولة';
+
+  bool get mismatch => receiptStatus.toLowerCase().contains('mismatch');
+  bool get unreadable {
+    final r = receiptStatus.toLowerCase();
+    return r.contains('unread') || r.contains('illegible') || r.contains('unclear') || r.contains('blurry');
+  }
+
+  /// الدفع اتأكد فعلًا (السيرفر هو اللي بيقرر، مفيش افتراض).
+  bool get paymentConfirmed {
+    final p = paymentStatus.toLowerCase();
+    return p == 'approved' || p == 'completed' || p == 'confirmed' || p == 'paid' || p == 'success';
+  }
+
+  /// يحتاج المستخدم يعيد المحاولة بإيصال جديد.
+  bool get needsRetry => error != null || mismatch || unreadable;
+
+  /// الرسالة اللي تتعرض للمستخدم.
+  String get display {
+    if (error != null) return error!;
+    if (mismatch) return message.trim().isNotEmpty ? message.trim() : mismatchFallback;
+    if (unreadable) return message.trim().isNotEmpty ? message.trim() : unreadableText;
+    if (message.trim().isNotEmpty) return message.trim();
+    return paymentConfirmed ? 'تم تأكيد الدفع' : 'تم استلام الإيصال، الدفع قيد المراجعة';
+  }
 }
 
 class PaymentReceiptService {
@@ -25,34 +61,42 @@ class PaymentReceiptService {
   static String _mime(String name) {
     final e = name.toLowerCase().split('.').last;
     switch (e) {
-      case 'pdf':
-        return 'application/pdf';
       case 'png':
         return 'image/png';
       case 'webp':
         return 'image/webp';
       case 'heic':
         return 'image/heic';
-      default:
+      case 'jpg':
+      case 'jpeg':
         return 'image/jpeg';
+      default:
+        return '';
     }
   }
 
-  /// يفتح منتقي الملفات (صورة/PDF). يرمي Exception برسالة عربية لو الملف كبير.
+  static const allowedExt = ['jpg', 'jpeg', 'png', 'webp', 'heic'];
+  static const notImageText = 'الإيصال لازم يكون صورة (jpg أو png أو webp أو heic). ملفات PDF وغيرها غير مقبولة';
+
+  /// يفتح منتقي الملفات (صور فقط). يرمي Exception برسالة عربية لو الملف مش صورة أو كبير.
   Future<PickedReceipt?> pick() async {
-    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'], withData: false);
+    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: allowedExt, withData: false);
     if (r == null || r.files.isEmpty) return null;
     final f = r.files.first;
     final path = f.path;
     if (path == null) return null;
+    if (_mime(f.name).isEmpty) throw Exception(notImageText);
     final bytes = await File(path).readAsBytes();
     if (bytes.length > maxBytes) throw Exception('حجم الإيصال أكبر من 8 ميجا');
     return PickedReceipt(name: f.name, contentType: _mime(f.name), bytes: bytes);
   }
 
-  /// يرفع الإيصال ويربطه بالدفعة: رابط رفع مؤقت → PUT → attachPaymentReceipt.
-  /// يرجع true عند النجاح. (الإيصال اختياري: أي فشل لا يلغي الدفع.)
-  Future<bool> upload(String paymentId, PickedReceipt r) async {
+  /// يرفع الإيصال ويربطه بالدفعة: رابط رفع مؤقت → PUT → attachPaymentReceipt، ويرجّع رد السيرفر.
+  /// مفيش تأكيد للدفع من العميل: القرار كله من paymentStatus اللي بيرجعه السيرفر.
+  Future<ReceiptResult> upload(String paymentId, PickedReceipt r) async {
+    if (!r.contentType.startsWith('image/')) {
+      return const ReceiptResult(uploaded: false, error: PaymentReceiptService.notImageText);
+    }
     try {
       final fn = FirebaseFunctions.instanceFor(region: 'us-central1');
       final u = await fn.httpsCallable('createPaymentReceiptUploadUrl').call<Map<String, dynamic>>({
@@ -64,24 +108,32 @@ class PaymentReceiptService {
       final url = (u.data['url'] ?? '').toString();
       final key = (u.data['key'] ?? '').toString();
       final ct = (u.data['contentType'] ?? r.contentType).toString();
-      if (url.isEmpty || key.isEmpty) return false;
+      if (url.isEmpty || key.isEmpty) return const ReceiptResult(uploaded: false, error: 'تعذر تجهيز رفع الإيصال، حاول مرة أخرى');
       final put = await http.put(Uri.parse(url), headers: {'Content-Type': ct}, body: r.bytes).timeout(const Duration(minutes: 2));
-      if (put.statusCode < 200 || put.statusCode >= 300) return false;
-      await fn.httpsCallable('attachPaymentReceipt').call<Map<String, dynamic>>({
+      if (put.statusCode < 200 || put.statusCode >= 300) return const ReceiptResult(uploaded: false, error: 'تعذر رفع صورة الإيصال، حاول مرة أخرى');
+      final res = await fn.httpsCallable('attachPaymentReceipt').call<Map<String, dynamic>>({
         'paymentId': paymentId,
         'key': key,
         'fileName': r.name,
         'contentType': ct,
         'size': r.bytes.length,
       });
-      return true;
+      final d = res.data;
+      return ReceiptResult(
+        uploaded: true,
+        receiptStatus: (d['receiptStatus'] ?? '').toString(),
+        paymentStatus: (d['paymentStatus'] ?? '').toString(),
+        message: (d['message'] ?? '').toString(),
+      );
+    } on FirebaseFunctionsException catch (e) {
+      return ReceiptResult(uploaded: false, error: (e.message ?? '').isNotEmpty ? e.message : 'تعذر إرسال الإيصال، حاول مرة أخرى');
     } catch (_) {
-      return false;
+      return const ReceiptResult(uploaded: false, error: 'تعذر إرسال الإيصال، تأكد من الاتصال وحاول مرة أخرى');
     }
   }
 }
 
-/// حقل اختياري لإرفاق إيصال الدفع.
+/// حقل إجباري لإرفاق صورة إيصال الدفع.
 class ReceiptPickerField extends StatefulWidget {
   final PickedReceipt? value;
   final ValueChanged<PickedReceipt?> onChanged;
@@ -106,12 +158,12 @@ class _ReceiptPickerFieldState extends State<ReceiptPickerField> {
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: v == null
-          ? OutlinedButton.icon(onPressed: _pick, icon: const Icon(Icons.attach_file), label: const Text('إرفاق إيصال الدفع (اختياري)'))
+          ? OutlinedButton.icon(onPressed: _pick, icon: const Icon(Icons.attach_file), label: const Text('إرفاق صورة إيصال الدفع (إجباري)'))
           : Card(
               margin: EdgeInsets.zero,
               child: ListTile(
                 dense: true,
-                leading: v.isPdf ? const Icon(Icons.picture_as_pdf) : ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(v.bytes, width: 40, height: 40, fit: BoxFit.cover)),
+                leading: ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(v.bytes, width: 40, height: 40, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined))),
                 title: Text(v.name, overflow: TextOverflow.ellipsis),
                 subtitle: Text('${(v.bytes.length / 1024).round()} ك.ب'),
                 trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => widget.onChanged(null)),

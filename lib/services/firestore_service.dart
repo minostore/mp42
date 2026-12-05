@@ -25,7 +25,9 @@ class FirestoreService {
 
     return query.snapshots().map(
           (snapshot) {
+            // «جميع الكورسات»: المنشور والمعتمد من الأدمن فقط
             final courses = snapshot.docs
+                .where((doc) => doc.data()['status'] == 'published' && doc.data()['isPublished'] != false)
                 .map(
                   (doc) => Course.fromMap(
                     doc.id,
@@ -52,7 +54,10 @@ class FirestoreService {
       query = query.where('category', isEqualTo: category);
     }
     final snapshot = await query.get();
-    final courses = snapshot.docs.map((doc) => Course.fromMap(doc.id, doc.data())).toList();
+    final courses = snapshot.docs
+        .where((doc) => doc.data()['status'] == 'published' && doc.data()['isPublished'] != false)
+        .map((doc) => Course.fromMap(doc.id, doc.data()))
+        .toList();
     courses.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     return courses;
   }
