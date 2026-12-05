@@ -103,16 +103,46 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: Build release APK (retry on network errors)
+      - name: Set versionCode (one increasing number for every build)
         run: |
-          # إعادة المحاولة عند أخطاء الشبكة المؤقتة أثناء تنزيل التبعيات
+          # رقم واحد متزايد لكل البناءات بغض النظر عن المعمارية: 3000 + run_number.
+          # نسخ الـ split القديمة كانت بتاخد 1000/2000 + run_number، فـ 3000+run_number أعلى منها دايماً.
+          CODE=$(( 3000 + ${{ github.run_number }} ))
+          echo "APP_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=1.1.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "versionCode=$CODE versionName=1.1.${{ github.run_number }}"
+
+      - name: Guard against a versionCode downgrade
+        run: |
+          set -e
+          TAGS=$(curl -s -H "Authorization: Bearer ${{ github.token }}" \
+            "https://api.github.com/repos/${{ github.repository }}/releases?per_page=30" \
+            | python3 -c "import sys,json;print(' '.join(r['tag_name'] for r in json.load(sys.stdin)))")
+          echo "recent release tags: $TAGS"
+          export TAGS
+          LAST_N=$(python3 - <<'PY'
+          import os, re
+          nums = [int(m.group(1)) for m in re.finditer(r'build-([0-9]+)', os.environ.get('TAGS', ''))]
+          print(max(nums) if nums else 0)
+          PY
+          )
+          echo "last released build=$LAST_N  this run=${{ github.run_number }}  this versionCode=$APP_VERSION_CODE"
+          if [ "${{ github.run_number }}" -le "$LAST_N" ]; then
+            echo "::error::run ${{ github.run_number }} is not greater than the last released build $LAST_N — refusing to publish a downgrade"
+            exit 1
+          fi
+
+      - name: Build universal release APK (retry on network errors)
+        run: |
+          # APK واحد لكل الأجهزة (arm64 + armv7). مفيش split-per-abi خلاص عشان مايبقاش
+          # فيه أكتر من versionCode لنفس الإصدار.
           for i in 1 2 3 4; do
             echo "=== Build attempt $i ==="
-            if flutter build apk --release --no-shrink --split-per-abi \
-                 --target-platform android-arm,android-arm64 \
+            if flutter build apk --release --no-shrink \
                  --obfuscate --split-debug-info=build/symbols \
-                 --build-number "$(( 100 + ${{ github.run_number }} ))" \
-                 --build-name "1.1.${{ github.run_number }}"; then
+                 --build-number "$APP_VERSION_CODE" \
+                 --build-name "$APP_VERSION_NAME"; then
+              cp build/app/outputs/flutter-apk/app-release.apk build/app-universal-release.apk
               exit 0
             fi
             echo "Attempt $i failed; waiting before retry..."
@@ -125,37 +155,30 @@ jobs:
         run: |
           flutter build appbundle --release --no-shrink \
             --obfuscate --split-debug-info=build/symbols-aab \
-            --build-number "$(( 100 + ${{ github.run_number }} ))" \
-            --build-name "1.1.${{ github.run_number }}"
+            --build-number "$APP_VERSION_CODE" \
+            --build-name "$APP_VERSION_NAME"
           cp build/app/outputs/bundle/release/app-release.aab build/app-release.aab
 
-      - name: Verify APK
+      - name: Verify versionCode and signature of the APK
         run: |
-          ls -lh build/app/outputs/flutter-apk/
-          test -f build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          test -f build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
-
-      - name: Build universal APK (single file for every device)
-        run: |
-          # APK واحد يشتغل على arm64 و armv7 مع بعض (مفيش split-per-abi).
-          # رقم البناء عالي (3000+run) عشان يبقى أعلى من أي versionCode لنسخة split اتعملت قبل كده
-          # (Flutter بيزود 1000/2000 على versionCode في نسخ الـ split)، فيقدر يحدّث فوقها.
-          UNIVERSAL_CODE=$(( 3000 + ${{ github.run_number }} ))
-          echo "UNIVERSAL_VERSION_CODE=$UNIVERSAL_CODE" >> "$GITHUB_ENV"
-          flutter build apk --release --no-shrink \
-            --obfuscate --split-debug-info=build/symbols-universal \
-            --build-number "$UNIVERSAL_CODE" \
-            --build-name "1.1.${{ github.run_number }}"
-          cp build/app/outputs/flutter-apk/app-release.apk build/app-universal-release.apk
-          ls -l build/app-universal-release.apk
-
-      - name: Verify universal APK signature and fingerprint
-        run: |
+          set -e
+          ls -lh build/app-universal-release.apk
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          APKSIGNER=$(ls -1 "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-          if [ -z "$APKSIGNER" ]; then
-            APKSIGNER=$(find "$SDK" /opt -name apksigner -type f 2>/dev/null | sort | tail -1)
+          AAPT=$(ls -1 "$SDK"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+          if [ -z "$AAPT" ]; then AAPT=$(ls -1 "$SDK"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1); fi
+          echo "aapt: $AAPT"
+          if [ -n "$AAPT" ]; then
+            ACTUAL=$("$AAPT" dump badging build/app-universal-release.apk | head -1 | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            echo "versionCode in APK: $ACTUAL (expected $APP_VERSION_CODE)"
+            if [ "$ACTUAL" != "$APP_VERSION_CODE" ]; then
+              echo "::error::APK versionCode $ACTUAL != expected $APP_VERSION_CODE"
+              exit 1
+            fi
+          else
+            echo "::warning::aapt not found; skipped the in-APK versionCode assertion"
           fi
+          APKSIGNER=$(ls -1 "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then APKSIGNER=$(find "$SDK" /opt -name apksigner -type f 2>/dev/null | sort | tail -1); fi
           echo "apksigner: $APKSIGNER (sdk=$SDK)"
           if [ -z "$APKSIGNER" ]; then
             echo "::error::apksigner not found; refusing to publish an unverified APK"
@@ -176,9 +199,8 @@ jobs:
         with:
           name: fahmani-release-apk-${{ github.run_number }}
           path: |
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
             build/app-universal-release.apk
+            build/app-release.aab
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -195,15 +217,13 @@ jobs:
             |---|---|
             | اسم الحزمة | `com.fahemt` |
             | versionName | `1.1.${{ github.run_number }}` |
-            | versionCode | `${{ env.UNIVERSAL_VERSION_CODE }}` |
+            | versionCode | `${{ env.APP_VERSION_CODE }}` |
             | SHA-256 للشهادة | `${{ env.CERT_SHA256 }}` |
             | SHA-256 للملف | `${{ env.APK_SHA256 }}` |
             | الحجم بالبايت | `${{ env.APK_SIZE }}` |
             | التوقيع | APK Signature Scheme v2 — `CN=Fahmt, O=Fahmt, C=EG` |
 
-            ملفات `app-arm64-v8a-release.apk` و `app-armeabi-v7a-release.apk` هي نسخ مقسّمة بالمعمارية (اختيارية، للتجربة فقط).
+            نسخة واحدة فقط لكل الأجهزة (arm64 + armv7). مفيش نسخ مقسّمة، ورقم versionCode واحد متزايد لكل بناء (3000 + رقم التشغيل).
           files: |
             build/app-universal-release.apk
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
             build/app-release.aab
