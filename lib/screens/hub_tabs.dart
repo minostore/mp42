@@ -44,18 +44,14 @@ class _CreatedCourses extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // الحقل يختلف بين السجلات القديمة والجديدة (instructorId / ownerUid / mufhemId)
-    final query = FirebaseFirestore.instance.collection('courses').where(Filter.or(
-          Filter('instructorId', isEqualTo: uid),
-          Filter('ownerUid', isEqualTo: uid),
-          Filter('mufhemId', isEqualTo: uid),
-        ));
+    // «كورسات أنشأتها»: كورسات المستخدم المسجّل فقط (instructorId == uid)
+    final query = FirebaseFirestore.instance.collection('courses').where('instructorId', isEqualTo: uid);
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: query.snapshots(),
       builder: (context, snap) {
         if (snap.hasError) return const Center(child: Text('تعذر تحميل كورساتك'));
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-        final courses = snap.data!.docs.map((d) => Course.fromMap(d.id, d.data())).toList();
+        final courses = snap.data!.docs.where((d) => d.data()['instructorId'] == uid).map((d) => Course.fromMap(d.id, d.data())).toList();
         return Column(children: [
           const Padding(padding: EdgeInsets.fromLTRB(18, 12, 18, 0), child: Align(alignment: Alignment.centerRight, child: AddCourseButton())),
           Expanded(
