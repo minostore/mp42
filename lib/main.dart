@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:phone_input/phone_input_package.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -146,6 +147,7 @@ class _MasarAppState extends State<MasarApp> {
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
+        PhoneFieldLocalization.delegate,
       ],
       supportedLocales: const [Locale('ar'), Locale('en')],
       builder: (context, child) {
