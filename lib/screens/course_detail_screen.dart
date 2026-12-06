@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../services/firestore_service.dart';
 import '../services/course_extras_service.dart';
+import 'quiz_grading_screen.dart';
 import '../models/course.dart';
 import '../models/lesson.dart';
 import '../models/user_profile.dart';
@@ -296,6 +297,7 @@ class _CourseQuizzesSection extends StatelessWidget {
                 onTap: () => context.push('/course/$courseId/quiz/${q.id}'),
               ),
             ),
+          _GradingEntry(courseId: courseId),
         ]);
       },
     );
@@ -369,6 +371,36 @@ class _CourseRatingBlockState extends State<CourseRatingBlock> {
       courseId: widget.courseId,
       mufhemId: widget.instructorId,
       mufhemName: widget.instructorName,
+    );
+  }
+}
+
+
+/// زر «تصحيح المقالي» — يظهر لصاحب الكورس فقط.
+class _GradingEntry extends StatelessWidget {
+  final String courseId;
+  const _GradingEntry({required this.courseId});
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const SizedBox.shrink();
+    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      future: FirebaseFirestore.instance.collection('courses').doc(courseId).get(),
+      builder: (context, s) {
+        final d = s.data?.data();
+        if (d == null) return const SizedBox.shrink();
+        final owner = (d['instructorId'] ?? d['ownerUid'] ?? '').toString();
+        if (owner != uid) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => QuizGradingScreen(courseId: courseId))),
+            icon: const Icon(Icons.rate_review_outlined, size: 18),
+            label: const Text('تصحيح المقالي'),
+          ),
+        );
+      },
     );
   }
 }

@@ -12,6 +12,7 @@ import '../services/firestore_service.dart';
 import '../services/video_service.dart';
 import '../services/api_functions.dart' show FirebaseFunctionsException;
 import '../services/course_extras_service.dart';
+import 'course_file_screen.dart';
 import '../services/download_service.dart';
 import '../services/r2_worker_service.dart';
 import '../models/lesson.dart';
@@ -30,6 +31,8 @@ class LessonPlayerScreen extends StatefulWidget {
 }
 
 class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
+  /// ملفات PDF المرتبطة بهذا الدرس (ملزمة الدرس)
+  List<CourseFileItem> _lessonFiles = const [];
   final _firestore = FirestoreService();
   final _videoService = VideoService();
   VideoPlayerController? _controller;
@@ -95,7 +98,11 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     }).catchError((e) {
       // رفض السيرفر (مثل اختبار نصفي غير مُجتاز): نعرض رسالته كما هي
       if (mounted && e is FirebaseFunctionsException) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 8), content: Text(e.message ?? 'تعذر تسجيل إتمام الدرس')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 10),
+          content: Text(e.message ?? 'تعذر تسجيل إتمام الدرس'),
+          action: SnackBarAction(label: 'ابدأ الاختبار', onPressed: _openBlockingQuiz),
+        ));
       }
     });
     _showEndPrompt();
@@ -121,6 +128,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    _loadLessonFiles();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     PipService.allow(true);
     try { const MethodChannel('masar_app/audio_protection').invokeMethod('blockAudioCapture'); } catch (_) {}
@@ -409,6 +417,34 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
     } finally {
       if (mounted) setState(() => _downloading = false);
     }
+  }
+
+  /// يفتح أول اختبار نصي بعد درس غير مُجتاز (سبب منع إتمام الدرس)
+  Future<void> _openBlockingQuiz() async {
+    try {
+      final r = await CourseExtrasService.instance.getCourseQuizzes(widget.courseId);
+      for (final q in r.items) {
+        if (q.placement != 'final' && !q.state.passed) {
+          if (mounted) context.push('/course/${widget.courseId}/quiz/${q.id}');
+          return;
+        }
+      }
+    } catch (_) {/* تجاهل */}
+  }
+
+  /// ملزمة الدرس: ملفات الكورس المرتبطة بمعرّف هذا الدرس
+  Future<void> _loadLessonFiles() async {
+    try {
+      final r = await CourseExtrasService.instance.listCourseFiles(widget.courseId);
+      final mine = r.items.where((f) => f.lessonId == widget.lessonId).toList();
+      if (mounted) setState(() => _lessonFiles = mine);
+    } catch (_) {/* الملفات اختيارية */}
+  }
+
+  void _openLessonFile(CourseFileItem f) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CourseFileScreen(courseId: widget.courseId, fileId: f.id, title: f.title),
+    ));
   }
 
   void _enforcePreviewLimit() {
@@ -749,6 +785,12 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                   children: [
                     IconButton(onPressed: _saveBookmark, icon: const Icon(Icons.bookmark_add_outlined, color: Colors.white), tooltip: 'حفظ علامة'),
                     IconButton(onPressed: _addNote, icon: const Icon(Icons.note_add_outlined, color: Colors.white), tooltip: 'إضافة ملاحظة'),
+                    if (_lessonFiles.isNotEmpty)
+                      IconButton(
+                        onPressed: () => _openLessonFile(_lessonFiles.first),
+                        icon: const Icon(Icons.picture_as_pdf_outlined, color: Colors.white),
+                        tooltip: _lessonFiles.length > 1 ? 'ملازم الدرس (${_lessonFiles.length})' : 'ملزمة الدرس (PDF)',
+                      ),
                     if (!_isPreview)
                       _downloading
                           ? Padding(
