@@ -50,53 +50,82 @@ class AppUpdateService {
     return gh ?? fs;
   }
 
-  static const _ghLatest = 'https://api.github.com/repos/minostore/mp42/releases/latest';
+  /// الترقيم الحالي في الـ CI: versionCode = 3000 + رقم التشغيل (3067 مثلًا).
+  /// الأرقام الأقدم كانت بإزاحة split (1000/2000/3000 + رقم البناء) فنحوّلها لرقم البناء.
+  static int normalizeVersionCode(int code) {
+    if (code >= 3000) return code;
+    if (code >= 1000 && code ~/ 1000 <= 4) return code % 1000;
+    return code;
+  }
 
-  /// مع --split-per-abi يضيف Flutter إزاحة لرقم الإصدار (arm-v7a=+1000، arm64=+2000، x86=+3000...)
-  /// فيُرجعه للرقم الأصلي (رقم الـ build) قبل المقارنة. يُطبَّق على رقم الجهاز وأيضًا على أي
-  /// رقم منشور قد يُسجَّل بالإزاحة من لوحة التحكم حتى لا تظهر شاشة التحديث بعد تثبيته أبدًا.
-  static int normalizeVersionCode(int code) =>
-      (code >= 1000 && code ~/ 1000 <= 4) ? code % 1000 : code;
+  /// كل نسخنا تُنشر Pre-release لحد ما المستخدم يأكد التثبيت، فلو اعتمدنا على
+  /// /releases/latest مش هنشوف أي بناء جديد. نقرأ قائمة الـ releases ونختار
+  /// أعلى build-N فيه ملف APK، ونحسب versionCode = 3000 + N.
+  static const bool kIncludePrereleases = true;
+  static const String kUniversalAsset = 'app-universal-release.apk';
 
-  /// فحص آخر Release على GitHub: الـ workflow ينشر tag بصيغة build-N وبناء رقم الـ build = 100 + N.
-  /// يعمل تلقائيًا مع كل push على main بدون أي خطوة يدوية في لوحة التحكم.
+  static const _ghReleases =
+      'https://api.github.com/repos/minostore/mp42/releases?per_page=15';
+
+  /// فحص نسخ GitHub: أعلى build-N فيه ملف APK. رقم الإصدار = 3000 + N (نفس قاعدة الـ CI).
   Future<AppUpdateInfo?> _checkGithub() async {
     try {
       final info = await PackageInfo.fromPlatform();
       final current = normalizeVersionCode(int.tryParse(info.buildNumber) ?? 0);
       final res = await http
-          .get(Uri.parse(_ghLatest), headers: {'Accept': 'application/vnd.github+json'})
+          .get(Uri.parse(_ghReleases), headers: {'Accept': 'application/vnd.github+json'})
           .timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) return null;
-      final j = jsonDecode(res.body) as Map<String, dynamic>;
-      final tag = (j['tag_name'] ?? '').toString();
-      final m = RegExp(r'^build-(\d+)$').firstMatch(tag);
-      if (m == null) return null;
-      final n = int.parse(m.group(1)!);
-      final code = 100 + n;
-      if (code <= current) return null;
-      final assets = (j['assets'] as List? ?? const []).whereType<Map>().toList();
-      Map? pick;
-      for (final abi in [...await _abis(), 'universal']) {
-        for (final a in assets) {
-          if ((a['name'] ?? '').toString() == 'app-$abi-release.apk') {
-            pick = a;
-            break;
+      final list = jsonDecode(res.body);
+      if (list is! List) return null;
+
+      final abis = await _abis();
+      final wanted = <String>[kUniversalAsset, for (final a in abis) 'app-$a-release.apk', 'app-universal-release.apk'];
+
+      Map? bestAsset;
+      Map? bestRel;
+      var bestN = 0;
+      for (final raw in list.whereType<Map>()) {
+        if (raw['draft'] == true) continue;
+        if (raw['prerelease'] == true && !kIncludePrereleases) continue;
+        final tag = (raw['tag_name'] ?? '').toString();
+        final m = RegExp(r'^build-(\d+)$').firstMatch(tag);
+        if (m == null) continue;
+        final n = int.parse(m.group(1)!);
+        if (n <= bestN) continue;
+        final assets = (raw['assets'] as List? ?? const []).whereType<Map>().toList();
+        Map? pick;
+        for (final name in wanted) {
+          for (final a in assets) {
+            if ((a['name'] ?? '').toString() == name) {
+              pick = a;
+              break;
+            }
           }
+          if (pick != null) break;
         }
-        if (pick != null) break;
+        if (pick == null) continue;
+        bestN = n;
+        bestAsset = pick;
+        bestRel = raw;
       }
-      if (pick == null) return null;
-      final url = (pick['browser_download_url'] ?? '').toString();
+      if (bestAsset == null || bestRel == null) return null;
+
+      final code = 3000 + bestN;
+      if (code <= current) return null;
+      final url = (bestAsset['browser_download_url'] ?? '').toString();
       if (url.isEmpty) return null;
+      final name = (bestRel['name'] ?? '').toString().trim();
       return AppUpdateInfo(
-        id: 'gh-$tag',
-        versionName: '1.1.$n',
+        id: 'gh-build-$bestN',
+        versionName: '1.1.$bestN',
         versionCode: code,
         title: 'تحديث جديد',
-        description: 'نسخة جديدة من التطبيق جاهزة. اضغط تحديث لتنزيلها وتثبيتها.',
+        description: name.isNotEmpty
+            ? name
+            : 'نسخة جديدة من التطبيق جاهزة. اضغط تحديث لتنزيلها وتثبيتها.',
         mandatory: false,
-        apkSize: (pick['size'] as num?)?.toInt() ?? 0,
+        apkSize: (bestAsset['size'] as num?)?.toInt() ?? 0,
         directUrl: url,
       );
     } catch (e) {

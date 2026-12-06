@@ -25,6 +25,12 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
 
+    companion object {
+        /** مسار الـ APK الجاهز للتثبيت (يُمرَّر من إشعار اكتمال التنزيل). */
+        const val EXTRA_INSTALL_PATH = "install_apk_path"
+        private const val UPDATE_CHANNEL = "fahmt/update_download"
+    }
+
     private val channelName = "masar_app/screen_protection"
     private val firebaseChannelName = "masar_app/firebase"
     private val audioProtectionChannelName = "masar_app/audio_protection"
@@ -37,11 +43,45 @@ class MainActivity : FlutterActivity() {
         applyProtection()
         blockAudioCapture()
         ScreenRecordService.onStopped = { runOnUiThread { applyProtection() } }
+        // فتح شاشة التثبيت مباشرة لو جاء من إشعار «اكتمل تنزيل التحديث» والتطبيق كان مقفولًا
+        handleInstallIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
         applyProtection()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleInstallIntent(intent)
+    }
+
+    /** لو الإشعار جاب مسار APK جاهز، نفتح مثبّت أندرويد (أو شاشة السماح بالتثبيت) فورًا. */
+    private fun handleInstallIntent(intent: Intent?) {
+        val path = intent?.getStringExtra(EXTRA_INSTALL_PATH)
+        if (path.isNullOrEmpty()) return
+        intent.removeExtra(EXTRA_INSTALL_PATH)
+        window.decorView.post { openInstaller(path) }
+    }
+
+    /** يفتح مثبّت الحزمة؛ يرجّع needPermission لو المستخدم لم يسمح بالتثبيت من مصادر غير معروفة. */
+    private fun openInstaller(path: String): String {
+        val f = File(path)
+        if (!f.exists()) return "missing"
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            val i = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + packageName))
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(i)
+            return "needPermission"
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", f)
+        val i = Intent(Intent.ACTION_VIEW)
+        i.setDataAndType(uri, "application/vnd.android.package-archive")
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(i)
+        return "started"
     }
 
     // ===== نافذة مصغرة (Picture-in-Picture) =====
@@ -134,6 +174,46 @@ class MainActivity : FlutterActivity() {
                 }
                 "canInstall" -> result.success(Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())
                 else -> result.notImplemented()
+            }
+        }
+
+        // تنزيل التحديث في الخلفية: إيقاف/استكمال من نفس البايت + إشعار تقدم دائم
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_CHANNEL).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "start" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        if (url.isEmpty()) { result.error("NO_URL", "رابط التنزيل فارغ", null); return@setMethodCallHandler }
+                        val i = UpdateDownloadService.startIntent(
+                            this,
+                            url,
+                            call.argument<Int>("versionCode") ?: 0,
+                            call.argument<String>("versionName") ?: "",
+                            (call.argument<Number>("total") ?: 0).toLong()
+                        )
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                        result.success(UpdateDownloadService.snapshot(this))
+                    }
+                    "resume" -> {
+                        val i = Intent(this, UpdateDownloadService::class.java).apply { action = UpdateDownloadService.ACTION_RESUME }
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                        result.success(UpdateDownloadService.snapshot(this))
+                    }
+                    "pause" -> {
+                        startService(Intent(this, UpdateDownloadService::class.java).apply { action = UpdateDownloadService.ACTION_PAUSE })
+                        result.success(UpdateDownloadService.snapshot(this))
+                    }
+                    "cancel" -> {
+                        startService(Intent(this, UpdateDownloadService::class.java).apply { action = UpdateDownloadService.ACTION_CANCEL })
+                        result.success(UpdateDownloadService.snapshot(this))
+                    }
+                    "status" -> result.success(UpdateDownloadService.snapshot(this))
+                    "install" -> result.success(openInstaller(call.argument<String>("path") ?: ""))
+                    "canInstall" -> result.success(Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())
+                    else -> result.notImplemented()
+                }
+            } catch (e: Throwable) {
+                result.error("UPDATE_FAILED", e.message, null)
             }
         }
 
