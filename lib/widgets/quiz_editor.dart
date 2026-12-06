@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -13,6 +14,8 @@ class QuizQuestionDraft {
   int points = 1;
   File? image;
   String imageName = '';
+  /// يُملأ بعد رفع الصورة على مسار الكورس قبل حفظ الاختبار
+  String imageKey = '';
 
   QuizQuestionDraft({this.type = 'mcq'});
 
@@ -31,8 +34,7 @@ class QuizQuestionDraft {
         'points': points,
         if (type == 'mcq') 'options': options.map((o) => o.text.trim()).where((t) => t.isNotEmpty).toList(),
         if (type == 'mcq') 'correct': correct,
-        // صورة السؤال تُرفع قبل الحفظ لو السيرفر بيدعمها
-        if (image != null) 'hasImage': true,
+        if (imageKey.isNotEmpty) 'imageKey': imageKey,
       };
 }
 
@@ -86,6 +88,21 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
   void dispose() {
     // تُنظَّف المسودة عند صاحبها بعد الاستخدام
     super.dispose();
+  }
+
+  Future<void> _pickImage(QuizQuestionDraft q) async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.image);
+    final f = r?.files.single;
+    if (f?.path == null) return;
+    final size = File(f!.path!).lengthSync();
+    if (size > 5 * 1024 * 1024) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('الحد الأقصى لحجم صورة السؤال 5 ميجا')));
+      return;
+    }
+    setState(() {
+      q.image = File(f.path!);
+      q.imageName = f.name;
+    });
   }
 
   void _addQuestion({bool essay = false}) => setState(() => d.questions.add(essay ? QuizQuestionDraft.essay() : QuizQuestionDraft()));
@@ -210,6 +227,25 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
             if (d.questions.length > 1) IconButton(onPressed: () => _removeQuestion(i), icon: const Icon(Icons.delete_outline, color: Colors.red)),
           ]),
           TextField(controller: q.text, maxLines: 2, decoration: const InputDecoration(labelText: 'نص السؤال')),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _pickImage(q),
+                icon: const Icon(Icons.image_outlined, size: 18),
+                label: Text(q.image == null ? 'إضافة صورة للسؤال' : q.imageName, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+              ),
+            ),
+            if (q.image != null)
+              IconButton(
+                onPressed: () => setState(() {
+                  q.image = null;
+                  q.imageName = '';
+                  q.imageKey = '';
+                }),
+                icon: const Icon(Icons.close, size: 18),
+              ),
+          ]),
           const SizedBox(height: 8),
           Row(children: [
             const Text('الدرجة', style: TextStyle(fontWeight: FontWeight.w700)),

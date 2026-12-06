@@ -7,13 +7,16 @@ class CourseQuizQuestion {
   final String text;
   final double points;
   final List<String> options;
-  const CourseQuizQuestion({required this.type, required this.text, required this.points, required this.options});
+  /// صورة داخل السؤال (رابط موقّع من السيرفر) — تُعرض قبل الاختيارات.
+  final String imageUrl;
+  const CourseQuizQuestion({required this.type, required this.text, required this.points, required this.options, this.imageUrl = ''});
 
   factory CourseQuizQuestion.fromMap(Map m) => CourseQuizQuestion(
         type: (m['type'] ?? 'mcq').toString(),
         text: (m['text'] ?? '').toString(),
         points: (m['points'] is num) ? (m['points'] as num).toDouble() : 0,
         options: (m['options'] is List) ? (m['options'] as List).map((e) => e.toString()).toList() : const [],
+        imageUrl: (m['imageUrl'] ?? '').toString(),
       );
 }
 
@@ -121,7 +124,9 @@ class CourseFileItem {
   final int size;
   final String contentType;
   final int createdAtMs;
-  const CourseFileItem({required this.id, required this.title, required this.size, required this.contentType, required this.createdAtMs});
+  /// معرّف الدرس المرتبط بالملف (فاضي = ملف على مستوى الكورس)
+  final String lessonId;
+  const CourseFileItem({required this.id, required this.title, required this.size, required this.contentType, required this.createdAtMs, this.lessonId = ''});
 
   factory CourseFileItem.fromMap(Map m) => CourseFileItem(
         id: (m['id'] ?? '').toString(),
@@ -129,6 +134,7 @@ class CourseFileItem {
         size: (m['size'] is num) ? (m['size'] as num).toInt() : 0,
         contentType: (m['contentType'] ?? '').toString(),
         createdAtMs: (m['createdAtMs'] is num) ? (m['createdAtMs'] as num).toInt() : 0,
+        lessonId: (m['lessonId'] ?? '').toString(),
       );
 
   String get sizeLabel {
@@ -183,6 +189,35 @@ class CourseExtrasService {
   /// يرجع {percent, passed, pendingReview, attemptNumber, attemptsUsed, attemptsAllowed, remainingAttempts, bestPercent, passPercent, lockedUntilMs, exhausted}.
   Future<Map<String, dynamic>> submitCourseQuiz({required String courseId, required String quizId, required List<dynamic> answers}) async {
     final res = await _fn.httpsCallable('submitCourseQuiz').call<Map<String, dynamic>>({'courseId': courseId, 'quizId': quizId, 'answers': answers});
+    return res.data;
+  }
+
+  /// محاولات الطلاب المستنية تصحيح المقالي (لصاحب الكورس).
+  Future<List<Map<String, dynamic>>> listQuizAttempts(String courseId, {String quizId = ''}) async {
+    final res = await _fn.httpsCallable('listCourseQuizAttempts').call<Map<String, dynamic>>({
+      'courseId': courseId,
+      if (quizId.isNotEmpty) 'quizId': quizId,
+    });
+    final raw = res.data['items'] ?? res.data['attempts'] ?? res.data;
+    if (raw is List) return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    return const [];
+  }
+
+  /// تصحيح المقالي لمحاولة: essayScores مفتاحها ترتيب السؤال (index) وقيمتها الدرجة.
+  Future<Map<String, dynamic>> gradeQuizAttempt({
+    required String courseId,
+    required String quizId,
+    required String uid,
+    required int attemptNumber,
+    required Map<String, num> essayScores,
+  }) async {
+    final res = await _fn.httpsCallable('gradeCourseQuizAttempt').call<Map<String, dynamic>>({
+      'courseId': courseId,
+      'quizId': quizId,
+      'uid': uid,
+      'attemptNumber': attemptNumber,
+      'essayScores': essayScores,
+    });
     return res.data;
   }
 

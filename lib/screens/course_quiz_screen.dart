@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
 import '../services/api_functions.dart' show FirebaseFunctionsException;
 import '../services/course_extras_service.dart';
@@ -189,6 +188,20 @@ class _CourseQuizScreenState extends State<CourseQuizScreen> {
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${i + 1}. ${q.text}  (${q.points.toStringAsFixed(q.points % 1 == 0 ? 0 : 1)} درجة)', style: const TextStyle(fontWeight: FontWeight.bold)),
+          if (q.imageUrl.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(
+                  q.imageUrl,
+                  height: 180,
+                  width: double.infinity,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
           if (q.type == 'essay')
             TextField(controller: _ctrls[i], maxLines: 5, decoration: const InputDecoration(border: OutlineInputBorder(), hintText: 'اكتب إجابتك هنا'))

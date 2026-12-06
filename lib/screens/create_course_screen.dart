@@ -103,12 +103,33 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
     if (res != null) setState(() => _finalExam = res);
   }
 
+  /// رفع صور الأسئلة على مسار الكورس قبل حفظ الاختبار، وإرجاع imageKey لكل سؤال.
+  Future<void> _uploadQuizImages(String courseId, QuizDraft draft) async {
+    for (final q in draft.questions) {
+      if (q.image == null || q.imageKey.isNotEmpty) continue;
+      final size = q.image!.lengthSync();
+      final up = await _fn.httpsCallable('createQuizImageUploadUrl').call<Map<String, dynamic>>({
+        'courseId': courseId,
+        'fileName': q.imageName.isEmpty ? 'question.jpg' : q.imageName,
+        'contentType': _ctype(q.imageName, video: false),
+        'size': size,
+      });
+      final putUrl = (up.data['url'] ?? '').toString();
+      if (putUrl.isEmpty) throw Exception('رابط رفع الصورة غير مكتمل');
+      await R2Uploader.put(url: putUrl, file: q.image!, contentType: _ctype(q.imageName, video: false));
+      q.imageKey = (up.data['key'] ?? '').toString();
+    }
+  }
+
   void _toast(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
 
   String _ctype(String name, {required bool video}) {
     final n = name.toLowerCase();
     if (video) return n.endsWith('.mov') ? 'video/quicktime' : 'video/mp4';
-    return n.endsWith('.png') ? 'image/png' : 'image/jpeg';
+    if (n.endsWith('.png')) return 'image/png';
+    if (n.endsWith('.webp')) return 'image/webp';
+    if (n.endsWith('.gif')) return 'image/gif';
+    return 'image/jpeg';
   }
 
   Future<Map<String, dynamic>> _upload({required String courseId, required String kind, required File file, required String name, required String contentType, int lessonNumber = 0}) async {
@@ -231,9 +252,11 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
           final q = lessons[i].quiz;
           if (q == null) continue;
           q.afterLessonId = lessonDocId(i);
+          await _uploadQuizImages(ref.id, q);
           await _fn.httpsCallable('createCourseQuiz').call<Map<String, dynamic>>(q.toPayload(ref.id));
         }
         if (_finalExam != null) {
+          await _uploadQuizImages(ref.id, _finalExam!);
           await _fn.httpsCallable('createCourseQuiz').call<Map<String, dynamic>>(_finalExam!.toPayload(ref.id));
         }
       } catch (e) {
