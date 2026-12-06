@@ -49,6 +49,13 @@ android {
                 storeFile file(keystoreProperties["storeFile"])
                 storePassword keystoreProperties["storePassword"]
             }
+            // توقيع بثلاث مخططات معًا بنفس المفتاح الثابت:
+            // v1 (JAR) لأن أدوات الفحص مثل MT Manager تقرأ v1 فقط وتقول «فشل التحقيق»،
+            // v2/v3 لأن أندرويد 7+ يعتمد عليهما. التفعيل الصريح مطلوب لأن AGP يعطّل v1 تلقائيًا
+            // عندما يكون minSdk >= 24، وكانت نسخنا تُوقَّع بـ v2 فقط.
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
         }
     }
 

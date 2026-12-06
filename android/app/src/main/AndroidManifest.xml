@@ -15,6 +15,8 @@
     <!-- مشاركة الشاشة في الميتنج (Android 10+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- تنزيل تحديث التطبيق في الخلفية (خدمة أمامية نوع dataSync) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:label="فهمت"
@@ -75,6 +77,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- تنزيل تحديث التطبيق في الخلفية: يكمل بعد إغلاق التطبيق -->
+        <service
+            android:name=".UpdateDownloadService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- تسجيل شاشة الجلسة (MediaProjection) -->
         <service

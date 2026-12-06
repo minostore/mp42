@@ -185,7 +185,17 @@ jobs:
             exit 1
           fi
           "$APKSIGNER" verify --print-certs build/app-universal-release.apk | tee build/universal-certs.txt
-          "$APKSIGNER" verify --verbose build/app-universal-release.apk | grep -E "Verified using|Number of signers" || true
+          "$APKSIGNER" verify --verbose build/app-universal-release.apk | tee build/universal-verify.txt
+          # لازم التوقيع يتحقق بثلاث مخططات معًا: v1 (JAR) + v2 + v3 بنفس المفتاح.
+          # v1 مطلوب لأن أدوات فحص الـ APK على أندرويد (MT Manager وغيرها) تقرأ v1 فقط.
+          for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
+            if grep -q "Verified using $scheme: true" build/universal-verify.txt; then
+              echo "signature OK: $scheme"
+            else
+              echo "::error::التوقيع بـ $scheme غير مُتحقَّق في الـ APK"
+              exit 1
+            fi
+          done
           CERT=$("$APKSIGNER" verify --print-certs build/app-universal-release.apk | grep -i "SHA-256 digest" | head -1 | sed 's/.*: //')
           SHA=$(sha256sum build/app-universal-release.apk | awk '{print $1}')
           SIZE=$(stat -c%s build/app-universal-release.apk)
@@ -221,9 +231,11 @@ jobs:
             | SHA-256 للشهادة | `${{ env.CERT_SHA256 }}` |
             | SHA-256 للملف | `${{ env.APK_SHA256 }}` |
             | الحجم بالبايت | `${{ env.APK_SIZE }}` |
-            | التوقيع | APK Signature Scheme v2 — `CN=Fahmt, O=Fahmt, C=EG` |
+            | التوقيع | APK Signature Scheme v1 + v2 + v3 (نفس المفتاح) — `CN=Fahmt, O=Fahmt, C=EG` |
 
             نسخة واحدة فقط لكل الأجهزة (arm64 + armv7). مفيش نسخ مقسّمة، ورقم versionCode واحد متزايد لكل بناء (3000 + رقم التشغيل).
+
+            التحديث من داخل التطبيق بيدعم الإيقاف المؤقت والاستكمال من نفس البايت (HTTP Range)، وبيكمل في الخلفية بعد إغلاق التطبيق مع شريط تقدم في الإشعارات.
           files: |
             build/app-universal-release.apk
             build/app-release.aab
