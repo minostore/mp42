@@ -214,7 +214,12 @@ jobs:
             exit 1
           fi
           "$APKSIGNER" verify --print-certs build/app-universal-release.apk | tee build/universal-certs.txt
-          "$APKSIGNER" verify --verbose build/app-universal-release.apk | tee build/universal-verify.txt
+          # apksigner بيحكم على المخططات بالنسبة لـ minSdk في المانيفست (26)، فبيتحقق من v2/v3
+          # ويقول v1=false حتى لو التوقيع موجود. عشان نتحقق فعليًا من v1 نفحصه على مدى أقدم (21)،
+          # ونتأكد كمان إن ملفات JAR signature (META-INF/*.SF و *.RSA) موجودة في الـ zip.
+          "$APKSIGNER" verify --min-sdk-version 21 --verbose build/app-universal-release.apk | tee build/universal-verify.txt
+          echo "--- META-INF signature files ---"
+          unzip -l build/app-universal-release.apk | grep -E "META-INF/.*\.(SF|RSA|DSA|EC)$" || true
           # لازم التوقيع يتحقق بثلاث مخططات معًا: v1 (JAR) + v2 + v3 بنفس المفتاح.
           # v1 مطلوب لأن أدوات فحص الـ APK على أندرويد (MT Manager وغيرها) تقرأ v1 فقط.
           for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
