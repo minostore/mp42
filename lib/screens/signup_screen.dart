@@ -1,16 +1,13 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phone_input/phone_input_package.dart';
 
-import '../data/countries.dart';
-import '../services/api_functions.dart';
-import 'phone_otp_screen.dart';
 import '../theme/app_theme.dart';
+import 'signup_verify_screen.dart';
 
-/// إنشاء حساب جديد — نفس حقول وقواعد التسجيل في منصة الويب.
+/// إنشاء حساب جديد — الخطوة الأولى: بيانات النموذج فقط.
+/// لا يُنشأ أي حساب هنا؛ بعد «تسجيل» ينتقل المستخدم لصفحة التوثيق
+/// (كود واتساب + كود الإيميل) ولا يُنشأ الحساب إلا بعد توثيق الاثنين.
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
   @override
@@ -21,23 +18,24 @@ class _SignupScreenState extends State<SignupScreen> {
   final _first = TextEditingController();
   final _last = TextEditingController();
   final _email = TextEditingController();
-  final _phone = TextEditingController();
   final _pass = TextEditingController();
   final _pass2 = TextEditingController();
-  Country _country = kCountries.firstWhere((c) => c.iso == 'EG', orElse: () => kCountries.first);
+  final _phoneCtrl = PhoneController(null);
+
+  PhoneNumber? _phone;
   String _role = 'mustafhem';
   String _gender = '';
   DateTime? _birth;
   bool _terms = false;
   bool _hide = true;
-  bool _loading = false;
   String? _error;
 
   @override
   void dispose() {
-    for (final c in [_first, _last, _email, _phone, _pass, _pass2]) {
+    for (final c in [_first, _last, _email, _pass, _pass2]) {
       c.dispose();
     }
+    _phoneCtrl.dispose();
     super.dispose();
   }
 
@@ -45,9 +43,9 @@ class _SignupScreenState extends State<SignupScreen> {
     if (_first.text.trim().length < 2 || _last.text.trim().length < 2) return 'اكتب الاسم الأول والأخير';
     final email = _email.text.trim();
     if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) return 'البريد الإلكتروني غير صحيح';
-    final num = _phone.text.trim().replaceAll(RegExp(r'^0+'), '');
-    final pe = validatePhone(_country, num);
-    if (pe != null) return pe;
+    final pn = _phone;
+    if (pn == null || pn.nsn.isEmpty) return 'اكتب رقم الهاتف';
+    if (!pn.isValid()) return 'رقم الهاتف غير صحيح';
     if (_pass.text.length < 8) return 'كلمة المرور يجب ألا تقل عن 8 أحرف';
     if (_pass.text != _pass2.text) return 'كلمتا المرور غير متطابقتين';
     if (_gender.isEmpty) return 'اختر الجنس';
@@ -60,117 +58,46 @@ class _SignupScreenState extends State<SignupScreen> {
     return null;
   }
 
-  /// سياسة الخادم: هل التسجيل يتطلب التحقق من الواتساب؟ (لو تعذر الاتصال أو البوت متوقف لا نمنع التسجيل)
-  Future<bool> _otpRequired() async {
-    try {
-      final r = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('getOtpPolicy').call<Map<String, dynamic>>({});
-      return r.data['requireOtpOnSignup'] == true && r.data['bridgeUp'] != false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _submit() async {
+  void _submit() {
     final err = _validate();
     if (err != null) {
       setState(() => _error = err);
       return;
     }
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final email = _email.text.trim().toLowerCase();
-      final otpPhone = '${_country.code}${_phone.text.trim().replaceAll(RegExp(r'^0+'), '')}';
-      String? proof;
-      if (await _otpRequired()) {
-        if (!mounted) return;
-        proof = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => PhoneOtpScreen(phone: otpPhone)));
-        if (proof == null) return; // أُلغي التحقق
-      }
-      final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: _pass.text);
-      final user = cred.user!;
-      final fullName = '${_first.text.trim()} ${_last.text.trim()}';
-      final num = _phone.text.trim().replaceAll(RegExp(r'^0+'), '');
-      await user.updateDisplayName(fullName);
-      // ملاحظة: كلمة المرور لا تُخزَّن أبدًا في Firestore (تُدار بواسطة Firebase Auth فقط)
-      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-        'id': user.uid,
-        'firstName': _first.text.trim(),
-        'lastName': _last.text.trim(),
-        'fullName': fullName,
-        'name': fullName,
-        'email': email,
-        'phoneNumber': '+${_country.code}$num',
-        'phone': '+${_country.code}$num',
-        'role': _role,
-        'mode': _role == 'mufhem' ? 'mofahhem' : 'mostafhem',
-        'gender': _gender,
-        'birthDate': '${_birth!.year.toString().padLeft(4, '0')}-${_birth!.month.toString().padLeft(2, '0')}-${_birth!.day.toString().padLeft(2, '0')}',
-        'isProfileApproved': false,
-        'status': 'active',
-        'needsProfileCompletion': true,
-        'createdAt': DateTime.now().toIso8601String(),
-        'joinedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-      if (proof != null) {
-        try {
-          await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('markPhoneVerified').call<Map<String, dynamic>>({'phone': otpPhone, 'proof': proof});
-        } catch (_) {/* يمكن توثيق الرقم لاحقًا */}
-      }
-      if (mounted) context.go('/home');
-    } on FirebaseAuthException catch (e) {
-      setState(() => _error = switch (e.code) {
-            'email-already-in-use' => 'هذا البريد مسجّل بالفعل، جرّب تسجيل الدخول',
-            'weak-password' => 'كلمة المرور ضعيفة',
-            'invalid-email' => 'البريد الإلكتروني غير صحيح',
-            _ => 'تعذر إنشاء الحساب: ${e.message ?? e.code}',
-          });
-    } catch (e) {
-      setState(() => _error = 'تعذر إنشاء الحساب: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+    setState(() => _error = null);
+    final pn = _phone!;
+    final draft = SignupDraft(
+      firstName: _first.text.trim(),
+      lastName: _last.text.trim(),
+      email: _email.text.trim().toLowerCase(),
+      phoneDigits: '${pn.countryCode}${pn.nsn}',
+      phoneDisplay: pn.international,
+      password: _pass.text,
+      role: _role,
+      gender: _gender,
+      birthDate: '${_birth!.year.toString().padLeft(4, '0')}-${_birth!.month.toString().padLeft(2, '0')}-${_birth!.day.toString().padLeft(2, '0')}',
+    );
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => SignupVerifyScreen(draft: draft)));
   }
 
+  /// منتقي تاريخ ميلاد جاهز (Material DatePicker) بترتيب يوم/شهر/سنة.
   Future<void> _pickBirth() async {
     final now = DateTime.now();
-    final maxDate = DateTime(now.year - 16, now.month, now.day);
+    final lastDate = DateTime(now.year - 16, now.month, now.day);
     var initial = _birth ?? DateTime(now.year - 18, now.month, now.day);
-    if (initial.isAfter(maxDate)) initial = maxDate;
-    var temp = initial;
-    final ok = await showModalBottomSheet<bool>(
+    if (initial.isAfter(lastDate)) initial = lastDate;
+    final picked = await showDatePicker(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: 320,
-          child: Column(children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Row(children: [
-                const Expanded(child: Text('تاريخ الميلاد', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16))),
-                TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تأكيد')),
-              ]),
-            ),
-            Expanded(
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: CupertinoDatePicker(
-                  mode: CupertinoDatePickerMode.date,
-                  initialDateTime: initial,
-                  minimumDate: DateTime(1940),
-                  maximumDate: maxDate,
-                  dateOrder: DatePickerDateOrder.dmy,
-                  onDateTimeChanged: (d) => temp = d,
-                ),
-              ),
-            ),
-          ]),
-        ),
-      ),
+      initialDate: initial,
+      firstDate: DateTime(1940),
+      lastDate: lastDate,
+      initialDatePickerMode: DatePickerMode.year,
+      helpText: 'تاريخ الميلاد',
+      cancelText: 'إلغاء',
+      confirmText: 'تأكيد',
+      fieldLabelText: 'تاريخ الميلاد',
     );
-    if (ok == true) setState(() => _birth = DateTime(temp.year, temp.month, temp.day));
+    if (picked != null) setState(() => _birth = DateTime(picked.year, picked.month, picked.day));
   }
 
   Widget _choice(String label, String value, String group, IconData icon, ValueChanged<String> onTap) {
@@ -218,28 +145,34 @@ class _SignupScreenState extends State<SignupScreen> {
             Expanded(child: TextField(controller: _last, decoration: const InputDecoration(labelText: 'الاسم الأخير'))),
           ]),
           const SizedBox(height: 12),
-          TextField(controller: _email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'البريد الإلكتروني')),
+          TextField(
+            controller: _email,
+            keyboardType: TextInputType.emailAddress,
+            textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'البريد الإلكتروني'),
+          ),
           const SizedBox(height: 12),
-          Row(textDirection: TextDirection.ltr, children: [
-            Expanded(
-              flex: 5,
-              child: TextField(
-                controller: _phone,
-                keyboardType: TextInputType.phone,
-                textDirection: TextDirection.ltr,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(labelText: 'رقم الهاتف'),
-              ),
+          // منتقي رقم دولي جاهز: العلم + كود الدولة + الرقم. الدولة الافتراضية مصر وقابلة للتغيير.
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: PhoneInput(
+              key: const Key('signup-phone-input'),
+              controller: _phoneCtrl,
+              defaultCountry: IsoCode.EG,
+              countrySelectorNavigator: const CountrySelectorNavigator.bottomSheet(),
+              onChanged: (pn) => setState(() => _phone = pn),
+              decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+              autovalidateMode: AutovalidateMode.disabled,
             ),
-            const SizedBox(width: 8),
+          ),
+          const SizedBox(height: 6),
+          Row(children: [
+            const Icon(Icons.chat_bubble_outline, size: 16, color: AppColors.muted),
+            const SizedBox(width: 6),
             Expanded(
-              flex: 5,
-              child: DropdownButtonFormField<Country>(
-                value: _country,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'الدولة'),
-                items: [for (final c in kCountries) DropdownMenuItem(value: c, child: Text('${c.flag} +${c.code}', overflow: TextOverflow.ellipsis))],
-                onChanged: (c) => setState(() => _country = c ?? _country),
+              child: Text(
+                'يجب أن يكون الرقم متاح عليه واتساب',
+                style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700, fontSize: 12.5),
               ),
             ),
           ]),
@@ -255,7 +188,7 @@ class _SignupScreenState extends State<SignupScreen> {
           OutlinedButton.icon(
             onPressed: _pickBirth,
             icon: const Icon(Icons.cake_outlined),
-            label: Text(_birth == null ? 'تاريخ الميلاد' : '${_birth!.year}/${_birth!.month}/${_birth!.day}'),
+            label: Text(_birth == null ? 'تاريخ الميلاد' : '${_birth!.day}/${_birth!.month}/${_birth!.year}'),
             style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
           ),
           const SizedBox(height: 12),
@@ -286,8 +219,8 @@ class _SignupScreenState extends State<SignupScreen> {
               child: Text(_error!, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w700)),
             ),
           ElevatedButton(
-            onPressed: _loading ? null : _submit,
-            child: _loading ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('إنشاء الحساب'),
+            onPressed: _submit,
+            child: const Text('تسجيل'),
           ),
           TextButton(onPressed: () => context.go('/login'), child: const Text('لدي حساب بالفعل؟ تسجيل الدخول')),
         ]),
