@@ -150,6 +150,35 @@ jobs:
           done
           exit 1
 
+      - name: Re-sign APK with v1 + v2 + v3 (explicit apksigner)
+        run: |
+          # AGP بيتجاهل enableV1Signing لما minSdk >= 24 (minSdk عندنا 26)، فطلع البناء
+          # بـ v2+v3 بس وv1=false. نوقّع هنا صريحًا بنفس المفتاح الثابت بثلاث مخططات معًا،
+          # وده اللي بيخلّي أدوات فحص الـ APK (MT Manager) تقول «تم التحقق».
+          set -e
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(ls -1 "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then APKSIGNER=$(find "$SDK" /opt -name apksigner -type f 2>/dev/null | sort | tail -1); fi
+          echo "apksigner: $APKSIGNER"
+          if [ ! -f android/app/release.jks ] || [ ! -f android/key.properties ]; then
+            echo "::error::مفتاح التوقيع غير موجود؛ رفض إنتاج APK غير موقّع بالمفتاح الثابت"
+            exit 1
+          fi
+          KS_PASS=$(grep '^storePassword=' android/key.properties | cut -d= -f2-)
+          KEY_PASS=$(grep '^keyPassword=' android/key.properties | cut -d= -f2-)
+          KEY_ALIAS=$(grep '^keyAlias=' android/key.properties | cut -d= -f2-)
+          "$APKSIGNER" sign \
+            --ks android/app/release.jks \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --min-sdk-version 26 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            build/app-universal-release.apk
+          echo "re-signed with v1+v2+v3"
+
       - name: Build release AAB for Google Play (does not block the APK release)
         continue-on-error: true
         run: |
