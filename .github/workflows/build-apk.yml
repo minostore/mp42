@@ -132,7 +132,11 @@ jobs:
             exit 1
           fi
 
-      - name: Build universal release APK (retry on network errors)
+      - name: Build arm64-v8a release APK (retry on network errors)
+        env:
+          # يقيّد المعماريات المضمّنة في الحزمة على مستوى Gradle نفسه.
+          # --target-platform لوحده بيسيب مكتبات الـplugins لكل المعماريات (جُرّب في build-71).
+          APP_ABI_FILTER: arm64-v8a
         run: |
           # APK لمعمارية arm64-v8a فقط (المعمارية اللي في كل الأجهزة الحديثة).
           # النسخة القديمة كانت بتحتوي 4 معماريات ووصلت 230 ميجا؛ arm64 لوحدها بتوفر ~150 ميجا.
@@ -193,6 +197,13 @@ jobs:
         run: |
           set -e
           ls -lh build/app-arm64-v8a-release.apk
+          echo "--- lib ABIs inside the APK ---"
+          ABIS=$(unzip -l build/app-arm64-v8a-release.apk | sed -n 's#.*lib/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')
+          echo "ABIs: $ABIS"
+          if [ "$(echo "$ABIS" | tr -d ' ')" != "arm64-v8a" ]; then
+            echo "::error::الـAPK فيه معماريات غير arm64-v8a: $ABIS"
+            exit 1
+          fi
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           AAPT=$(ls -1 "$SDK"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
           if [ -z "$AAPT" ]; then AAPT=$(ls -1 "$SDK"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1); fi

@@ -36,6 +36,14 @@ android {
         applicationId "com.fahemt"
         minSdk 26
         targetSdk 35
+
+        // المعماريات المضمّنة في الحزمة. تتحدد من متغير بيئة APP_ABI_FILTER وقت البناء:
+        // الـAPK المباشر بيتبني بـ arm64-v8a فقط (توفير ~150 ميجا)، والـAAB اللي بيروح
+        // Google Play بيتبني بدون المتغير ده فيفضل فيه كل المعماريات (Play بيقسّمها بنفسه).
+        def abiFilter = System.getenv('APP_ABI_FILTER')
+        if (abiFilter != null && !abiFilter.trim().isEmpty()) {
+            abiFilter.split(',').each { f -> ndk { abiFilters f.trim() } }
+        }
         // يأخذ الرقم من --build-number / --build-name (أو من pubspec.yaml)
         versionCode flutter.versionCode
         versionName flutter.versionName
