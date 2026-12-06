@@ -53,9 +53,9 @@ const List<CatNode> kCategoryTree = [
     CatNode('العمل الحر', children: [
       CatNode('التسويق'),
       CatNode('تطوير'),
+      CatNode('مهارات شخصية'),
+      CatNode(kOtherLabel, other: true),
     ]),
-    CatNode('مهارات شخصية'),
-    CatNode(kOtherLabel, other: true),
   ]),
   CatNode(kOtherLabel, other: true),
 ];

@@ -11,6 +11,7 @@ import '../services/api_functions.dart';
 import '../services/r2_upload.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
+import '../widgets/quiz_editor.dart';
 import '../widgets/identity_gate.dart';
 
 class _LessonDraft {
@@ -18,6 +19,11 @@ class _LessonDraft {
   File? video;
   String videoName = '';
   bool freePreview = false;
+  /// ملف PDF اختياري مع الدرس
+  File? pdf;
+  String pdfName = '';
+  /// اختبار نصي اختياري بعد هذا الدرس
+  QuizDraft? quiz;
 }
 
 /// إضافة كورس جديد من التطبيق: بيانات الكورس + غلاف + دروس (فيديو لكل درس) تُرفع إلى R2.
@@ -39,6 +45,7 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
   File? _cover;
   String _coverName = 'cover.jpg';
   final List<_LessonDraft> _lessons = [_LessonDraft()];
+  QuizDraft? _finalExam;
   bool _busy = false;
   String _status = '';
   double _progress = 0;
@@ -64,6 +71,36 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
       l.videoName = f.name;
       if (l.title.text.trim().isEmpty) l.title.text = f.name.replaceAll(RegExp(r'\.[^.]+$'), '');
     });
+  }
+
+  Future<void> _pickPdf(_LessonDraft l) async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+    final f = r?.files.single;
+    if (f?.path == null) return;
+    final size = File(f!.path!).lengthSync();
+    if (size > 50 * 1024 * 1024) {
+      _toast('الحد الأقصى لحجم ملف PDF هو 50 ميجا');
+      return;
+    }
+    setState(() {
+      l.pdf = File(f.path!);
+      l.pdfName = f.name;
+    });
+  }
+
+  /// اختبار خفيف بعد درس معيّن (يُحفظ بعد إنشاء الكورس لأنه يحتاج معرّف الدرس).
+  Future<void> _editLessonQuiz(int i) async {
+    final l = _lessons[i];
+    final draft = l.quiz ?? QuizDraft(placement: 'mid');
+    final res = await Navigator.of(context).push<QuizDraft>(MaterialPageRoute(builder: (_) => QuizEditorScreen(draft: draft)));
+    if (res != null) setState(() => l.quiz = res);
+  }
+
+  /// الاختبار النهائي: نسبة النجاح 50% و3 محاولات وقفل 7 أيام كافتراضي.
+  Future<void> _editFinalExam() async {
+    final draft = _finalExam ?? QuizDraft(placement: 'final', passPercent: 50, attemptsAllowed: 3, lockDays: 7);
+    final res = await Navigator.of(context).push<QuizDraft>(MaterialPageRoute(builder: (_) => QuizEditorScreen(draft: draft)));
+    if (res != null) setState(() => _finalExam = res);
   }
 
   void _toast(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
@@ -149,6 +186,59 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
         batch.set(ref.collection('lessons').doc('lesson_${(i + 1).toString().padLeft(2, '0')}'), lessonDocs[i]);
       }
       await batch.commit();
+
+      String lessonDocId(int i) => 'lesson_${(i + 1).toString().padLeft(2, '0')}';
+
+      // ملفات PDF مع الدروس (اختيارية) — تُرفع وتُسجَّل مربوطة بالدرس
+      for (var i = 0; i < lessons.length; i++) {
+        final l = lessons[i];
+        if (l.pdf == null) continue;
+        setState(() {
+          _status = 'رفع ملف الدرس ${i + 1}...';
+          _progress = 0;
+        });
+        try {
+          final up = await _fn.httpsCallable('createCourseFileUploadUrl').call<Map<String, dynamic>>({
+            'courseId': ref.id,
+            'fileName': l.pdfName,
+            'contentType': 'application/pdf',
+            'size': l.pdf!.lengthSync(),
+            'lessonId': lessonDocId(i),
+          });
+          final putUrl = (up.data['url'] ?? '').toString();
+          if (putUrl.isEmpty) throw Exception('رابط رفع الملف غير مكتمل');
+          await R2Uploader.put(url: putUrl, file: l.pdf!, contentType: 'application/pdf', onProgress: (p) => setState(() => _progress = p));
+          await _fn.httpsCallable('registerCourseFile').call<Map<String, dynamic>>({
+            'courseId': ref.id,
+            'key': up.data['key'],
+            'title': '${l.title.text.trim()} — ملزمة',
+            'size': l.pdf!.lengthSync(),
+            'contentType': 'application/pdf',
+            'lessonId': lessonDocId(i),
+          });
+        } catch (e) {
+          if (mounted) _toast('تعذر رفع ملف الدرس ${i + 1}: ${e is FirebaseFunctionsException ? (e.message ?? e.code) : e}');
+        }
+      }
+
+      // الاختبارات: اختبار خفيف بعد كل درس اختاره المُفهم + الاختبار النهائي
+      setState(() {
+        _status = 'حفظ الاختبارات...';
+        _progress = 0;
+      });
+      try {
+        for (var i = 0; i < lessons.length; i++) {
+          final q = lessons[i].quiz;
+          if (q == null) continue;
+          q.afterLessonId = lessonDocId(i);
+          await _fn.httpsCallable('createCourseQuiz').call<Map<String, dynamic>>(q.toPayload(ref.id));
+        }
+        if (_finalExam != null) {
+          await _fn.httpsCallable('createCourseQuiz').call<Map<String, dynamic>>(_finalExam!.toPayload(ref.id));
+        }
+      } catch (e) {
+        if (mounted) _toast('اتحفظ الكورس لكن تعذر حفظ الاختبارات: ${e is FirebaseFunctionsException ? (e.message ?? e.code) : e}');
+      }
       if (!mounted) return;
       _toast('تم رفع الكورس، وسيظهر بعد مراجعة الإدارة');
       context.pop();
@@ -224,7 +314,22 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
                   label: const Text('إضافة درس'),
                 ),
                 const SizedBox(height: 18),
-                ElevatedButton(onPressed: _submit, child: const Text('رفع الكورس وإرساله للمراجعة')),
+                const Text('الاختبار النهائي', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+                const SizedBox(height: 8),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.workspace_premium_outlined),
+                    title: Text(_finalExam == null ? 'مفيش اختبار نهائي بعد' : (_finalExam!.title.text.trim().isEmpty ? 'الاختبار النهائي' : _finalExam!.title.text.trim())),
+                    subtitle: Text(
+                      _finalExam == null
+                          ? 'إلزامي لإصدار الشهادة: نسبة نجاح 50% و3 محاولات وقفل 7 أيام.'
+                          : '${_finalExam!.questions.length} سؤال • النجاح ${_finalExam!.passPercent.round()}% • ${_finalExam!.attemptsAllowed} محاولات • قفل ${_finalExam!.lockDays} يوم',
+                    ),
+                    trailing: TextButton(onPressed: _editFinalExam, child: Text(_finalExam == null ? 'إضافة' : 'تعديل')),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                ElevatedButton(onPressed: _submit, child: const Text('حفظ وإرسال للمراجعة')),
               ]),
       ),
     );
@@ -249,6 +354,36 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
             icon: const Icon(Icons.video_file_outlined),
             label: Text(l.video == null ? 'اختيار الفيديو' : l.videoName, overflow: TextOverflow.ellipsis),
           ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => _pickPdf(l),
+            icon: const Icon(Icons.picture_as_pdf_outlined),
+            label: Text(l.pdf == null ? 'إضافة ملف PDF للدرس (اختياري)' : 'PDF: ${l.pdfName}', overflow: TextOverflow.ellipsis),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _editLessonQuiz(i),
+                icon: const Icon(Icons.quiz_outlined, size: 18),
+                label: Text(l.quiz == null ? 'إضافة اختبار خفيف' : 'تعديل الاختبار', style: const TextStyle(fontSize: 12.5)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _lessons.length >= 110 ? null : () => setState(() => _lessons.insert(i + 1, _LessonDraft())),
+                icon: const Icon(Icons.playlist_add, size: 18),
+                label: const Text('إضافة الدرس التالي', style: TextStyle(fontSize: 12.5)),
+              ),
+            ),
+          ]),
+          if (l.quiz != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('اختبار بعد الدرس: ${l.quiz!.questions.length} سؤال • النجاح ${l.quiz!.passPercent.round()}%',
+                  style: const TextStyle(fontSize: 12, color: AppColors.muted, fontWeight: FontWeight.w700)),
+            ),
           if (i == 0)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
