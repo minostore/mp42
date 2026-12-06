@@ -80,7 +80,9 @@ class AppUpdateService {
       if (list is! List) return null;
 
       final abis = await _abis();
-      final wanted = <String>[kUniversalAsset, for (final a in abis) 'app-$a-release.apk', 'app-universal-release.apk'];
+      // الأفضلية لملف معمارية الجهاز (app-arm64-v8a-release.apk مثلًا)، ولو مش موجود
+      // نرجع لملف universal اللي بيشتغل على كل الأجهزة.
+      final wanted = <String>[for (final a in abis) 'app-$a-release.apk', kUniversalAsset];
 
       Map? bestAsset;
       Map? bestRel;

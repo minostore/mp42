@@ -134,15 +134,16 @@ jobs:
 
       - name: Build universal release APK (retry on network errors)
         run: |
-          # APK واحد لكل الأجهزة (arm64 + armv7). مفيش split-per-abi خلاص عشان مايبقاش
-          # فيه أكتر من versionCode لنفس الإصدار.
+          # APK لمعمارية arm64-v8a فقط (المعمارية اللي في كل الأجهزة الحديثة).
+          # النسخة القديمة كانت بتحتوي 4 معماريات ووصلت 230 ميجا؛ arm64 لوحدها بتوفر ~150 ميجا.
+          # مفيش split-per-abi بأكتر من رقم versionCode: نسخة واحدة بس لكل بناء.
           for i in 1 2 3 4; do
             echo "=== Build attempt $i ==="
-            if flutter build apk --release --no-shrink \
+            if flutter build apk --release --no-shrink --target-platform android-arm64 \
                  --obfuscate --split-debug-info=build/symbols \
                  --build-number "$APP_VERSION_CODE" \
                  --build-name "$APP_VERSION_NAME"; then
-              cp build/app/outputs/flutter-apk/app-release.apk build/app-universal-release.apk
+              cp build/app/outputs/flutter-apk/app-release.apk build/app-arm64-v8a-release.apk
               exit 0
             fi
             echo "Attempt $i failed; waiting before retry..."
@@ -176,7 +177,7 @@ jobs:
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
-            build/app-universal-release.apk
+            build/app-arm64-v8a-release.apk
           echo "re-signed with v1+v2+v3"
 
       - name: Build release AAB for Google Play (does not block the APK release)
@@ -191,13 +192,13 @@ jobs:
       - name: Verify versionCode and signature of the APK
         run: |
           set -e
-          ls -lh build/app-universal-release.apk
+          ls -lh build/app-arm64-v8a-release.apk
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           AAPT=$(ls -1 "$SDK"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
           if [ -z "$AAPT" ]; then AAPT=$(ls -1 "$SDK"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1); fi
           echo "aapt: $AAPT"
           if [ -n "$AAPT" ]; then
-            ACTUAL=$("$AAPT" dump badging build/app-universal-release.apk | head -1 | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
+            ACTUAL=$("$AAPT" dump badging build/app-arm64-v8a-release.apk | head -1 | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
             echo "versionCode in APK: $ACTUAL (expected $APP_VERSION_CODE)"
             if [ "$ACTUAL" != "$APP_VERSION_CODE" ]; then
               echo "::error::APK versionCode $ACTUAL != expected $APP_VERSION_CODE"
@@ -213,13 +214,13 @@ jobs:
             echo "::error::apksigner not found; refusing to publish an unverified APK"
             exit 1
           fi
-          "$APKSIGNER" verify --print-certs build/app-universal-release.apk | tee build/universal-certs.txt
+          "$APKSIGNER" verify --print-certs build/app-arm64-v8a-release.apk | tee build/universal-certs.txt
           # apksigner بيحكم على المخططات بالنسبة لـ minSdk في المانيفست (26)، فبيتحقق من v2/v3
           # ويقول v1=false حتى لو التوقيع موجود. عشان نتحقق فعليًا من v1 نفحصه على مدى أقدم (21)،
           # ونتأكد كمان إن ملفات JAR signature (META-INF/*.SF و *.RSA) موجودة في الـ zip.
-          "$APKSIGNER" verify --min-sdk-version 21 --verbose build/app-universal-release.apk | tee build/universal-verify.txt
+          "$APKSIGNER" verify --min-sdk-version 21 --verbose build/app-arm64-v8a-release.apk | tee build/universal-verify.txt
           echo "--- META-INF signature files ---"
-          unzip -l build/app-universal-release.apk | grep -E "META-INF/.*\.(SF|RSA|DSA|EC)$" || true
+          unzip -l build/app-arm64-v8a-release.apk | grep -E "META-INF/.*\.(SF|RSA|DSA|EC)$" || true
           # لازم التوقيع يتحقق بثلاث مخططات معًا: v1 (JAR) + v2 + v3 بنفس المفتاح.
           # v1 مطلوب لأن أدوات فحص الـ APK على أندرويد (MT Manager وغيرها) تقرأ v1 فقط.
           for scheme in "v1 scheme (JAR signing)" "v2 scheme (APK Signature Scheme v2)" "v3 scheme (APK Signature Scheme v3)"; do
@@ -230,9 +231,9 @@ jobs:
               exit 1
             fi
           done
-          CERT=$("$APKSIGNER" verify --print-certs build/app-universal-release.apk | grep -i "SHA-256 digest" | head -1 | sed 's/.*: //')
-          SHA=$(sha256sum build/app-universal-release.apk | awk '{print $1}')
-          SIZE=$(stat -c%s build/app-universal-release.apk)
+          CERT=$("$APKSIGNER" verify --print-certs build/app-arm64-v8a-release.apk | grep -i "SHA-256 digest" | head -1 | sed 's/.*: //')
+          SHA=$(sha256sum build/app-arm64-v8a-release.apk | awk '{print $1}')
+          SIZE=$(stat -c%s build/app-arm64-v8a-release.apk)
           echo "CERT_SHA256=$CERT" >> "$GITHUB_ENV"
           echo "APK_SHA256=$SHA" >> "$GITHUB_ENV"
           echo "APK_SIZE=$SIZE" >> "$GITHUB_ENV"
@@ -243,7 +244,7 @@ jobs:
         with:
           name: fahmani-release-apk-${{ github.run_number }}
           path: |
-            build/app-universal-release.apk
+            build/app-arm64-v8a-release.apk
             build/app-release.aab
           if-no-files-found: error
 
@@ -255,7 +256,7 @@ jobs:
           # النشر من main فقط هو «Latest»؛ أي بيلد من فرع تطوير يُنشر Pre-release للتجربة
           prerelease: ${{ github.ref_name != 'main' }}
           body: |
-            **ملف التثبيت الموصى به:** `app-universal-release.apk` — APK واحد يشتغل على كل الأجهزة (arm64 و armv7)، موقّع بمفتاح الإصدار الثابت.
+            **ملف التثبيت الموصى به:** `app-arm64-v8a-release.apk` — نسخة arm64-v8a (كل الأجهزة الحديثة)، موقّعة بمفتاح الإصدار الثابت.
 
             | البيان | القيمة |
             |---|---|
@@ -267,9 +268,9 @@ jobs:
             | الحجم بالبايت | `${{ env.APK_SIZE }}` |
             | التوقيع | APK Signature Scheme v1 + v2 + v3 (نفس المفتاح) — `CN=Fahmt, O=Fahmt, C=EG` |
 
-            نسخة واحدة فقط لكل الأجهزة (arm64 + armv7). مفيش نسخ مقسّمة، ورقم versionCode واحد متزايد لكل بناء (3000 + رقم التشغيل).
+            نسخة arm64-v8a واحدة فقط (مش split لكل المعماريات)، ورقم versionCode واحد متزايد لكل بناء (3000 + رقم التشغيل). الأجهزة 32-bit بس مش هتلاقي تحديث من داخل التطبيق.
 
             التحديث من داخل التطبيق بيدعم الإيقاف المؤقت والاستكمال من نفس البايت (HTTP Range)، وبيكمل في الخلفية بعد إغلاق التطبيق مع شريط تقدم في الإشعارات.
           files: |
-            build/app-universal-release.apk
+            build/app-arm64-v8a-release.apk
             build/app-release.aab
