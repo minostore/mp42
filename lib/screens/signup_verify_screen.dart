@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -270,7 +269,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         'email': widget.draft.email,
         'code': code,
       });
-      _emailProof = (r.data['proof'] ?? '').toString();
+      _emailProof = (r.data['emailProof'] ?? r.data['proof'] ?? '').toString();
       if (mounted) {
         setState(() {
           _emailVerified = true;
@@ -291,9 +290,8 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     if (_phoneVerified && _emailVerified && !_creating && !_done) _createAccount();
   }
 
-  /// ينشئ الحساب بعد توثيق الهاتف والإيميل معًا فقط.
-  /// الأولوية لدالة السيرفر completeSignup (تحقق كامل من الإثباتين).
-  /// لو لم تكن منشورة بعد، يُنشأ الحساب محليًا بعد التحققين — نفس السلوك الحالي للتطبيق.
+  /// ينشئ الحساب بعد توثيق الهاتف والإيميل معًا فقط — عبر completeSignup على السيرفر،
+  /// وهي تتحقق من الإثباتين معًا ولا تنشئ أي حساب بدونهما.
   Future<void> _createAccount() async {
     setState(() {
       _creating = true;
@@ -301,92 +299,44 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     });
     final d = widget.draft;
     try {
-      var createdOnServer = false;
-      try {
-        final r = await _fn('completeSignup').call<Map<String, dynamic>>({
-          'email': d.email,
-          'password': d.password,
-          'phone': d.phoneDigits,
-          'phoneProof': _phoneProof,
-          'emailProof': _emailProof,
-          'firstName': d.firstName,
-          'lastName': d.lastName,
-          'fullName': d.fullName,
-          'role': d.role,
-          'gender': d.gender,
-          'birthDate': d.birthDate,
-        });
-        createdOnServer = true;
-        final token = (r.data['customToken'] ?? '').toString();
-        if (token.isNotEmpty) {
-          await FirebaseAuth.instance.signInWithCustomToken(token);
-        } else if (FirebaseAuth.instance.currentUser == null) {
-          throw Exception('لم يصل رمز الدخول من الخادم');
-        }
-      } on FirebaseFunctionsException catch (e) {
-        final missing = e.code == 'not-found' ||
-            e.code == 'unimplemented' ||
-            (e.message ?? '').contains('غير موجودة على السيرفر');
-        if (!missing) rethrow;
-        await _createAccountLocally();
-      }
+      final r = await _fn('completeSignup').call<Map<String, dynamic>>({
+        'email': d.email,
+        'password': d.password,
+        'phone': d.phoneDigits,
+        'phoneProof': _phoneProof,
+        'emailProof': _emailProof,
+        'firstName': d.firstName,
+        'lastName': d.lastName,
+        'fullName': d.fullName,
+        'role': d.role,
+        'gender': d.gender,
+        'birthDate': d.birthDate,
+      });
+      final token = (r.data['customToken'] ?? '').toString();
+      if (token.isEmpty) throw Exception('لم يصل رمز الدخول من الخادم');
+      await FirebaseAuth.instance.signInWithCustomToken(token);
       if (!mounted) return;
       setState(() {
         _creating = false;
         _done = true;
-        if (createdOnServer) _createError = null;
       });
       await Future<void>.delayed(const Duration(milliseconds: 1600));
       if (mounted) context.go('/home');
+    } on FirebaseFunctionsException catch (e) {
+      final msg = switch (e.code) {
+        'already-exists' => 'هذا البريد مسجّل بالفعل، جرّب تسجيل الدخول',
+        'failed-precondition' => 'يجب ألا يقل عمرك عن 16 سنة',
+        'permission-denied' => 'انتهت صلاحية التحقق أو الإثبات غير صالح. أعد توثيق الهاتف والإيميل ثم حاول مرة أخرى.',
+        'invalid-argument' => e.message ?? 'بيانات التسجيل غير صحيحة',
+        _ => 'تعذر إنشاء الحساب: ${e.message ?? e.code}',
+      };
+      if (mounted) setState(() => _createError = msg);
     } on FirebaseAuthException catch (e) {
-      if (mounted) {
-        setState(() => _createError = switch (e.code) {
-              'email-already-in-use' => 'هذا البريد مسجّل بالفعل، جرّب تسجيل الدخول',
-              'weak-password' => 'كلمة المرور ضعيفة',
-              'invalid-email' => 'البريد الإلكتروني غير صحيح',
-              _ => 'تعذر إنشاء الحساب: ${e.message ?? e.code}',
-            });
-      }
+      if (mounted) setState(() => _createError = 'تعذر إنشاء الحساب: ${e.message ?? e.code}');
     } catch (e) {
       if (mounted) setState(() => _createError = 'تعذر إنشاء الحساب: ${_msg(e)}');
     } finally {
       if (mounted) setState(() => _creating = false);
-    }
-  }
-
-  Future<void> _createAccountLocally() async {
-    final d = widget.draft;
-    final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: d.email, password: d.password);
-    final user = cred.user!;
-    await user.updateDisplayName(d.fullName);
-    // كلمة المرور لا تُخزَّن أبدًا في Firestore (تُدار بواسطة Firebase Auth فقط)
-    await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-      'id': user.uid,
-      'firstName': d.firstName,
-      'lastName': d.lastName,
-      'fullName': d.fullName,
-      'name': d.fullName,
-      'email': d.email,
-      'phoneNumber': d.phoneDisplay,
-      'phone': d.phoneDisplay,
-      'role': d.role,
-      'mode': d.role == 'mufhem' ? 'mofahhem' : 'mostafhem',
-      'gender': d.gender,
-      'birthDate': d.birthDate,
-      'phoneVerified': true,
-      'emailVerified': true,
-      'phoneVerifiedAt': DateTime.now().toIso8601String(),
-      'emailVerifiedAt': DateTime.now().toIso8601String(),
-      'isProfileApproved': false,
-      'status': 'active',
-      'needsProfileCompletion': true,
-      'createdAt': DateTime.now().toIso8601String(),
-      'joinedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-    if (_phoneProof.isNotEmpty) {
-      try {
-        await _fn('markPhoneVerified').call<Map<String, dynamic>>({'phone': d.phoneDigits, 'proof': _phoneProof});
-      } catch (_) {/* يمكن توثيق الرقم لاحقًا */}
     }
   }
 
