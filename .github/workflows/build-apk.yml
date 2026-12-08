@@ -103,32 +103,36 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: Set versionCode (one increasing number for every build)
+      - name: Set versionCode from the last released build (survives cancelled runs)
         run: |
-          # رقم واحد متزايد لكل البناءات بغض النظر عن المعمارية: 3000 + run_number.
-          # نسخ الـ split القديمة كانت بتاخد 1000/2000 + run_number، فـ 3000+run_number أعلى منها دايماً.
-          CODE=$(( 3000 + ${{ github.run_number }} ))
-          echo "APP_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
-          echo "APP_VERSION_NAME=1.1.${{ github.run_number }}" >> "$GITHUB_ENV"
-          echo "versionCode=$CODE versionName=1.1.${{ github.run_number }}"
-
-      - name: Guard against a versionCode downgrade
-        run: |
-          set -e
+          # الرقم بيتحسب من آخر release منشور + 1، مش من run_number: لو تشغيل اتلغى
+          # قبل النشر مبياخدش رقم، والبناء اللي بعده بياخد الرقم الصح المتوقع.
           TAGS=$(curl -s -H "Authorization: Bearer ${{ github.token }}" \
             "https://api.github.com/repos/${{ github.repository }}/releases?per_page=30" \
             | python3 -c "import sys,json;print(' '.join(r['tag_name'] for r in json.load(sys.stdin)))")
           echo "recent release tags: $TAGS"
           export TAGS
-          LAST_N=$(python3 - <<'PY'
-          import os, re
-          nums = [int(m.group(1)) for m in re.finditer(r'build-([0-9]+)', os.environ.get('TAGS', ''))]
-          print(max(nums) if nums else 0)
-          PY
-          )
-          echo "last released build=$LAST_N  this run=${{ github.run_number }}  this versionCode=$APP_VERSION_CODE"
-          if [ "${{ github.run_number }}" -le "$LAST_N" ]; then
-            echo "::error::run ${{ github.run_number }} is not greater than the last released build $LAST_N — refusing to publish a downgrade"
+          LAST_N=$(python3 -c "import os,re;n=[int(m.group(1)) for m in re.finditer(r'build-([0-9]+)', os.environ.get('TAGS',''))];print(max(n) if n else 0)")
+          N=$(( LAST_N + 1 ))
+          CODE=$(( 3000 + N ))
+          echo "APP_BUILD_N=$N" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=1.1.$N" >> "$GITHUB_ENV"
+          echo "last released build=$LAST_N -> this build=$N versionCode=$CODE versionName=1.1.$N"
+
+      - name: Guard against a duplicate tag or a downgrade
+        run: |
+          set -e
+          echo "this build=$APP_BUILD_N versionCode=$APP_VERSION_CODE"
+          if [ -z "$APP_BUILD_N" ] || [ "$APP_BUILD_N" -lt 1 ]; then
+            echo "::error::رقم البناء غير صالح ($APP_BUILD_N)"
+            exit 1
+          fi
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${{ github.token }}" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/build-$APP_BUILD_N")
+          echo "existing tag check build-$APP_BUILD_N -> HTTP $STATUS"
+          if [ "$STATUS" = "200" ]; then
+            echo "::error::الـtag build-$APP_BUILD_N موجود بالفعل — رفض نشر نسخة مكررة"
             exit 1
           fi
 
@@ -262,8 +266,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: Fahmani 1.1.${{ github.run_number }}
+          tag_name: build-${{ env.APP_BUILD_N }}
+          name: Fahmani ${{ env.APP_VERSION_NAME }}
           # النشر من main فقط هو «Latest»؛ أي بيلد من فرع تطوير يُنشر Pre-release للتجربة
           prerelease: ${{ github.ref_name != 'main' }}
           body: |
@@ -272,7 +276,7 @@ jobs:
             | البيان | القيمة |
             |---|---|
             | اسم الحزمة | `com.fahemt` |
-            | versionName | `1.1.${{ github.run_number }}` |
+            | versionName | `${{ env.APP_VERSION_NAME }}` |
             | versionCode | `${{ env.APP_VERSION_CODE }}` |
             | SHA-256 للشهادة | `${{ env.CERT_SHA256 }}` |
             | SHA-256 للملف | `${{ env.APK_SHA256 }}` |

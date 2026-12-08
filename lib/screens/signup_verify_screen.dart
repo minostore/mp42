@@ -571,13 +571,18 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
               : Text(buttonLabel),
         ),
         if (!verified)
-          Row(children: [
-            TextButton(
-              onPressed: sending || cool > 0 ? null : onResend,
-              child: Text(cool > 0 ? 'إعادة إرسال الكود بعد $cool ثانية' : 'إعادة إرسال الكود'),
-            ),
-            if (extraAction != null) extraAction,
-          ]),
+          // Wrap بدل Row: زرار إعادة الإرسال + زر واتساب أطول من عرض الشاشات الضيقة
+          Wrap(
+            spacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton(
+                onPressed: sending || cool > 0 ? null : onResend,
+                child: Text(cool > 0 ? 'إعادة إرسال الكود بعد $cool ثانية' : 'إعادة إرسال الكود'),
+              ),
+              if (extraAction != null) extraAction,
+            ],
+          ),
         if (fallbackAction != null) fallbackAction,
         if (info != null)
           Padding(
