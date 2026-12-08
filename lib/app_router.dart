@@ -1,3 +1,4 @@
+import 'screens/verify_phone_screen.dart';
 import 'screens/certificates_screen.dart';
 import 'screens/delete_account_screen.dart';
 import 'screens/account_locked_screen.dart';
@@ -168,6 +169,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/delete-account', builder: (context, state) => const DeleteAccountScreen()),
       GoRoute(path: '/account-locked', builder: (context, state) => const AccountLockedScreen()),
       GoRoute(path: '/change-password', builder: (context, state) => const ChangePasswordScreen()),
+      GoRoute(path: '/verify-phone', builder: (context, state) => const VerifyPhoneScreen()),
       GoRoute(path: '/account-security', builder: (context, state) => const AccountSecurityScreen()),
       GoRoute(
         path: '/course/:courseId/lesson/:lessonId',
