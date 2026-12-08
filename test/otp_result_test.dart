@@ -22,7 +22,7 @@ void main() {
   test('warning means not confirmed', () {
     final r = interpretOtpSend({'ok': true, 'channel': 'text', 'warning': 'x'}, kind: OtpKind.whatsapp);
     expect(r.outcome, OtpOutcome.notConfirmed);
-    expect(r.message, contains('كود التحقق'));
+    expect(r.message, contains('«كود»'));
   });
   test('inbound is awaiting user, never sent', () {
     final r = interpretOtpSend({'ok': true, 'mode': 'inbound', 'bot': '201000000000', 'expiresInSeconds': 300}, kind: OtpKind.whatsapp);

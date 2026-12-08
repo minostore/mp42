@@ -9,11 +9,11 @@ import 'wa_otp_link.dart';
 /// رقم بوت واتساب المعتمد للمنصة (يُستخدم فقط لو السيرفر ما رجّعش bot).
 const String kWaBotNumber = '201203867635';
 
-/// الكلمة الجاهزة في رسالة واتساب: «كود» لمسار كلمة المرور، «كود تحقق» لتوثيق الرقم.
-/// البوت بيرد على أي رسالة تبدأ بـ«كود»/code/otp، فالكلمة لوحدها كفاية كـfallback،
-/// والرابط اللي جاي من wa-otp/start فيه «كود <token>» وبيتحسب نفس الحاجة.
+/// الكلمة الجاهزة في رسالة واتساب: «كود» في كل المسارات (كلمة المرور والتوثيق والتسجيل).
+/// البوت بيرد على أي رسالة تبدأ بـ«كود»/code/otp، والرابط اللي جاي من wa-otp/start فيه «كود <token>».
+/// ممنوع «كود التحقق» بالـ«ال»: البوت بيرد بيها بالكود القديم بدل ما يولّد جديد.
 const String kWaWordPassword = 'كود';
-const String kWaWordVerify = 'كود تحقق';
+const String kWaWordVerify = 'كود';
 
 /// نتيجة verifyWhatsappOtp بالشكل المتفق عليه: {ok, proof, phone}.
 /// لو الرد جاي بشكل مختلف (مفيش proof) بنرجّع ok=false بدل ما نكسر الشاشة،
@@ -46,13 +46,26 @@ class WaLaunchResult {
 
 class _Cached {
   final String link;
+  final DateTime created;
   final DateTime expires;
   final int expiresInSeconds;
   final String masked;
-  _Cached(this.link, this.expires, this.expiresInSeconds, this.masked);
+  _Cached(this.link, this.created, this.expires, this.expiresInSeconds, this.masked);
 }
 
 final Map<String, _Cached> _cache = {};
+
+/// توكن wa-otp/start استخدام واحد: بنعيد استخدام الرابط فقط لمدة قصيرة (ضغطة مكررة)،
+/// وبعد أي محاولة تحقق (ناجحة أو فاشلة) بنبطّل الكاش علشان الضغطة الجديدة تجيب توكن جديد.
+const Duration kWaOtpReuseWindow = Duration(seconds: 90);
+
+void clearWaOtpCache({String? phone, String? purpose}) {
+  if (phone == null && purpose == null) { _cache.clear(); return; }
+  final keys = _cache.keys
+      .where((k) => (phone == null || k.startsWith('$phone|')) && (purpose == null || k.endsWith('|$purpose')))
+      .toList();
+  for (final k in keys) { _cache.remove(k); }
+}
 
 /// أرقام فقط بكود الدولة وبدون + وبدون صفر البداية (نفس صيغة السيرفر). مصر افتراضي.
 String normalizePhoneDigits(String raw) {
@@ -105,7 +118,7 @@ bool _looksUnsupportedPurpose(String? error) {
 Future<WaLaunchResult> launchWhatsappVerify({required String phone, required String purpose, required String word}) async {
   final key = '$phone|$purpose';
   var c = _cache[key];
-  if (c != null && DateTime.now().isAfter(c.expires)) c = null;
+  if (c != null && (DateTime.now().isAfter(c.expires) || DateTime.now().difference(c.created) > kWaOtpReuseWindow)) c = null;
   String link = c?.link ?? '';
   var exp = c?.expiresInSeconds ?? 600;
   var masked = c?.masked ?? '';
@@ -115,7 +128,7 @@ Future<WaLaunchResult> launchWhatsappVerify({required String phone, required Str
       link = r.link;
       exp = r.expiresInSeconds;
       masked = r.maskedPhone;
-      _cache[key] = _Cached(link, DateTime.now().add(Duration(seconds: exp - 15)), exp, masked);
+      _cache[key] = _Cached(link, DateTime.now(), DateTime.now().add(Duration(seconds: exp - 15)), exp, masked);
     } else if (r.rateLimited) {
       return WaLaunchResult(launched: false, error: r.error ?? 'طلبت روابط كتير في آخر ساعة. جرّب بعد شوية.');
     } else {

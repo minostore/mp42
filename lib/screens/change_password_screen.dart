@@ -179,13 +179,15 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
           'proof': p.proof,
         };
       } else {
-        payload = <String, dynamic>{'code': _code.text.trim(), 'newPassword': _newPass.text};
+        payload = <String, dynamic>{'code': _code.text.trim(), 'newPassword': _newPass.text, 'channel': 'email'};
       }
       final c = await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('confirmPasswordChangeWithCode')
           .call<Map<String, dynamic>>(payload);
       // ok:false أو رد مش واضح = مش متأكدين إن كلمة المرور اتغيرت.
       if (c.data['ok'] == false) throw const _NotConfirmed();
+      // التوكن استخدام واحد: بنبطّل الكاش بعد أي محاولة تحقق.
+      clearWaOtpCache(phone: _phoneDigits, purpose: 'password');
       // تغيير الباسورد من الخادم قد يُنهي الجلسة الحالية: ندخل بالكلمة الجديدة لنبقى مسجلين
       if (email.isNotEmpty) {
         try { await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: _newPass.text); } catch (_) {}
@@ -200,6 +202,15 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
           ? 'لم يتأكد التحقق من الرقم. جرّب بالبريد الإلكتروني.'
           : 'لم يتأكد تغيير كلمة المرور. جرّب تاني.');
     } on FirebaseFunctionsException catch (e) {
+      if (_channel == 'phone') {
+        final mapped = _phoneErrorText(e.code);
+        if (mapped != null) {
+          clearWaOtpCache(phone: _phoneDigits, purpose: 'password');
+          if (mounted) setState(() => _notConfirmed = true);
+          _snack(mapped);
+          return;
+        }
+      }
       _snack(e.message ?? 'تعذر تغيير كلمة المرور');
     } catch (e) {
       _snack('تعذر تغيير كلمة المرور: $e');
@@ -217,6 +228,21 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       _sentMessage = '';
       _code.clear();
     });
+  }
+
+  /// أخطاء مسار الهاتف المعروفة من العقد (web):
+  /// invalid-argument / permission-denied / failed-precondition.
+  String? _phoneErrorText(String code) {
+    switch (code) {
+      case 'invalid-argument':
+        return 'البيانات مش مقبولة: كلمة المرور 6 أحرف على الأقل والرقم لازم يكون صحيح.';
+      case 'permission-denied':
+        return 'الإثبات غلط أو منتهي. اطلب كود جديد من «التحقق من الرقم».';
+      case 'failed-precondition':
+        return 'الرقم مختلف عن المسجل في حسابك. كمّل بالبريد الإلكتروني.';
+      default:
+        return null;
+    }
   }
 
   Widget _newFields() => Column(children: [

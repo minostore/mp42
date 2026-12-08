@@ -12,7 +12,10 @@ void main() {
   });
   test('fallback link uses the ready word', () {
     expect(fallbackWaLink('201203867635', kWaWordPassword), 'https://wa.me/201203867635?text=%D9%83%D9%88%D8%AF');
-    expect(Uri.parse(fallbackWaLink('201203867635', kWaWordVerify)).queryParameters['text'], 'كود تحقق');
+    expect(Uri.parse(fallbackWaLink('201203867635', kWaWordVerify)).queryParameters['text'], 'كود');
+    // ممنوع «كود التحقق» بالـ«ال»: البوت بيرد بيها بالكود القديم.
+    expect(kWaWordPassword.contains('التحقق'), isFalse);
+    expect(kWaWordVerify.contains('التحقق'), isFalse);
   });
 
   test('parseWaProof accepts the agreed reply and tolerates other shapes', () {

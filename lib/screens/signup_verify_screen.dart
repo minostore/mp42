@@ -149,7 +149,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
 
   // ---------------- الهاتف ----------------
 
-  /// يجهّز كود الهاتف عبر واتساب: البوت يرد بالكود عندما يرسل المستخدم «كود التحقق».
+  /// يجهّز كود الهاتف عبر واتساب: البوت يرد بالكود عندما يرسل المستخدم «كود».
   Future<void> _sendPhoneCode() async {
     if (_sendingPhone || _phoneCool > 0 || _phoneVerified) return;
     setState(() {

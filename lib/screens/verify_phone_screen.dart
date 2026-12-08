@@ -83,13 +83,41 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
       });
       // مش بنعتبره متوثق غير لو الخادم قال ok + phoneVerified.
       if (m.data['ok'] != true || m.data['phoneVerified'] != true) throw const _PhoneNotConfirmed();
+      // التوكن استخدام واحد: بنبطّل الكاش بعد أي محاولة.
+      clearWaOtpCache(phone: _phone, purpose: 'verify');
       if (mounted) setState(() { _done = true; _info = 'تم توثيق رقم الموبايل.'; });
     } on _PhoneNotConfirmed {
+      clearWaOtpCache(phone: _phone, purpose: 'verify');
       if (mounted) setState(() { _notConfirmed = true; _error = 'لم يتأكد توثيق الرقم على حسابك.'; });
+    } on FirebaseFunctionsException catch (e) {
+      clearWaOtpCache(phone: _phone, purpose: 'verify');
+      final mapped = _serverErrorText(e.code);
+      if (mapped != null) {
+        if (mounted) setState(() { _notConfirmed = true; _error = mapped; });
+      } else if (mounted) {
+        setState(() => _error = _msg(e));
+      }
     } catch (e) {
       if (mounted) setState(() => _error = _msg(e));
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// أخطاء verifyWhatsappOtp / markPhoneVerified المعروفة من العقد (web).
+  String? _serverErrorText(String code) {
+    switch (code) {
+      case 'invalid-argument':
+        return 'الكود لازم يكون 6 أرقام والرقم صحيح.';
+      case 'permission-denied':
+        return 'الكود أو الإثبات غلط أو منتهي. اطلب كود جديد من «التحقق من الرقم».';
+      case 'failed-precondition':
+        return 'الرقم مختلف عن المسجل في حسابك.';
+      case 'login-required':
+      case 'unauthenticated':
+        return 'لازم تكون مسجل الدخول علشان توثّق الرقم.';
+      default:
+        return null;
     }
   }
 
