@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/active_istifham.dart';
 import '../services/api_functions.dart';
+import '../services/otp_result.dart';
 import '../theme/app_theme.dart';
 
 /// بيانات نموذج التسجيل التي تُجمع قبل التوثيق. لا يُكتب أي حساب في قاعدة البيانات
@@ -82,8 +83,10 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
   /// السيرفر بيرجّع exists: الرقم/الإيميل مسجّل بحساب قديم → نرشد المستخدم لتسجيل الدخول.
   bool _phoneExists = false;
   bool _emailExists = false;
-  /// السيرفر بيسمح بإرسال كود جديد كل 30 ثانية (10 مرات في الساعة).
-  static const int _resendGap = 30;
+  /// السيرفر بيفرض 60 ثانية بين الإرسالات (وبيرجّع الثواني الفعلية في رسالة الخطأ).
+  static const int _resendGap = kOtpResendSeconds;
+  /// آخر مسار استُخدم للهاتف: 'inbound' أو 'send'، وإعادة الإرسال بتكرر نفس المسار.
+  String _lastPhoneMode = 'inbound';
   String? _createError;
 
   @override
@@ -109,8 +112,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
   String _msg(Object e) {
     if (e is FirebaseFunctionsException) {
       if (e.code == 'resource-exhausted') {
-        final d = e.details;
-        final wait = d is Map ? int.tryParse('${d['retryAfterSeconds'] ?? d['waitSeconds'] ?? ''}') : null;
+        final wait = parseWaitSeconds(details: e.details, message: e.message);
         if (wait != null && wait > 0) return 'محاولات كثيرة. جرّب تاني بعد $wait ثانية.';
         return e.message ?? 'محاولات كثيرة، انتظر قليلًا ثم أعد المحاولة.';
       }
@@ -155,19 +157,24 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         'purpose': 'register',
         'mode': 'inbound',
       });
-      final bot = (r.data['bot'] ?? '').toString();
-      _bot = bot;
-      _startCooldown(phone: true);
+      _lastPhoneMode = 'inbound';
+      final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
+      _bot = (r.data['bot'] ?? '').toString();
       if (mounted) {
         setState(() {
           _phoneExists = r.data['exists'] == true;
-          _phoneInfo = bot.isEmpty
-              ? 'اضغط «إرسال الكود على واتساب» ليصلك كود من 6 أرقام.'
-              : 'اضغط «افتح واتساب وأرسل كود التحقق» من نفس الرقم، وسيرد عليك البوت بكود من 6 أرقام.';
+          if (res.outcome == OtpOutcome.notConfirmed) {
+            _phoneInfo = null;
+            _phoneError = res.message;
+          } else {
+            _phoneInfo = res.message;
+          }
         });
       }
+      if (res.outcome != OtpOutcome.notConfirmed) _startCooldown(phone: true);
     } catch (e) {
       if (mounted) setState(() => _phoneError = _msg(e));
+      _syncWaitFromError(e, phone: true);
     } finally {
       if (mounted) setState(() => _sendingPhone = false);
     }
@@ -187,17 +194,36 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         'purpose': 'register',
         'mode': 'send',
       });
-      _startCooldown(phone: true);
+      _lastPhoneMode = 'send';
+      final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
       if (mounted) {
         setState(() {
           _phoneExists = r.data['exists'] == true;
-          _phoneInfo = 'أرسلنا كودًا من 6 أرقام على واتساب. اكتبه في الحقل.';
+          if (res.confirmed) {
+            _phoneInfo = res.message;
+          } else {
+            _phoneInfo = null;
+            _phoneError = res.message;
+          }
         });
       }
+      if (res.confirmed) _startCooldown(phone: true);
     } catch (e) {
       if (mounted) setState(() => _phoneError = '${_msg(e)}\nجرّب «افتح واتساب وأرسل كود التحقق».');
+      _syncWaitFromError(e, phone: true);
     } finally {
       if (mounted) setState(() => _sendingPhone = false);
+    }
+  }
+
+  /// إعادة الإرسال تكرر آخر مسار استُخدم (واتساب مباشر أو inbound).
+  Future<void> _resendPhone() => _lastPhoneMode == 'send' ? _sendPhoneCodeDirect() : _sendPhoneCode();
+
+  /// لو السيرفر قال «استنى N ثانية» نظبط العدّاد على القيمة دي بدل رقم ثابت.
+  void _syncWaitFromError(Object e, {required bool phone}) {
+    if (e is FirebaseFunctionsException && e.code == 'resource-exhausted') {
+      final w = parseWaitSeconds(details: e.details, message: e.message);
+      if (w != null && w > 0 && mounted) _startCooldown(phone: phone, seconds: w);
     }
   }
 
@@ -262,15 +288,25 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     });
     try {
       final r = await _fn('sendSignupEmailOtp').call<Map<String, dynamic>>({'email': widget.draft.email});
-      _startCooldown(phone: false);
+      final data = Map<String, dynamic>.from(r.data);
+      // لو السيرفر مرجعش ok صراحة بس رجّع sent=true نعتبره تأكيد (دالة التسجيل القديمة).
+      if (data['ok'] == null && data['sent'] == true) data['ok'] = true;
+      final res = interpretOtpSend(data, kind: OtpKind.signupEmail, target: widget.draft.email);
       if (mounted) {
         setState(() {
           _emailExists = r.data['exists'] == true;
-          _emailInfo = 'أرسلنا كودًا من 6 أرقام إلى ${widget.draft.email}. لو مش لاقيه بص في مجلد الرسائل غير المرغوب فيها.';
+          if (res.confirmed) {
+            _emailInfo = res.message;
+          } else {
+            _emailInfo = null;
+            _emailError = res.message;
+          }
         });
       }
+      if (res.confirmed) _startCooldown(phone: false);
     } catch (e) {
       if (mounted) setState(() => _emailError = _msg(e));
+      _syncWaitFromError(e, phone: false);
     } finally {
       if (mounted) setState(() => _sendingEmail = false);
     }
@@ -396,7 +432,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
               error: _phoneError,
               buttonLabel: 'توثيق الهاتف',
               onVerify: _verifyPhone,
-              onResend: _sendPhoneCode,
+              onResend: _resendPhone,
               extraAction: _phoneVerified
                   ? null
                   : TextButton.icon(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/api_functions.dart';
 import '../services/auth_service.dart';
+import '../services/otp_result.dart';
 
 /// تغيير كلمة المرور:
 ///  1) الطريقة العادية: كلمة المرور الحالية ثم الجديدة وتأكيدها.
@@ -27,8 +28,10 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   String _channel = 'email'; // email | phone
   bool _codeSent = false;
   String _sentTo = '';
-  /// السيرفر بيسمح بكود جديد كل 30 ثانية.
+  /// السيرفر بيفرض دقيقة بين طلبين.
   int _cool = 0;
+  String _sentMessage = '';
+  String? _sendError;
   Timer? _coolTimer;
 
   @override
@@ -77,7 +80,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     }
   }
 
-  void _startCooldown([int seconds = 30]) {
+  void _startCooldown([int seconds = kOtpResendSeconds]) {
     _coolTimer?.cancel();
     setState(() => _cool = seconds);
     _coolTimer = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -89,18 +92,29 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
 
   Future<void> _sendCode() async {
     if (_loading || _cool > 0) return;
-    setState(() => _loading = true);
+    setState(() { _loading = true; _sendError = null; });
     try {
       final r = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('requestPasswordChangeCode').call<Map<String, dynamic>>({'channel': _channel});
       if (!mounted) return;
-      setState(() {
-        _codeSent = true;
-        _sentTo = (r.data['sentTo'] ?? '').toString();
-      });
-      _startCooldown();
-      _snack('تم إرسال الكود');
+      // النص بيتحدد من رد السيرفر (ok + channel) مش من اختيار المستخدم.
+      final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.account);
+      if (res.confirmed) {
+        setState(() {
+          _codeSent = true;
+          _sentTo = res.sentTo;
+          _sentMessage = res.message;
+        });
+        _startCooldown();
+      } else {
+        setState(() { _sendError = res.message; });
+        _snack(res.message);
+      }
     } on FirebaseFunctionsException catch (e) {
-      _snack(e.message ?? 'تعذر إرسال الكود');
+      final w = e.code == 'resource-exhausted' ? parseWaitSeconds(details: e.details, message: e.message) : null;
+      if (w != null && w > 0) _startCooldown(w);
+      final m = w != null ? 'استنى $w ثانية قبل ما تطلب كود جديد.' : (e.message ?? 'تعذر إرسال الكود');
+      setState(() => _sendError = m);
+      _snack(m);
     } catch (e) {
       _snack('تعذر إرسال الكود: $e');
     } finally {
@@ -185,7 +199,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             ButtonSegment(value: 'phone', icon: Icon(Icons.phone_outlined), label: Text('رقم الهاتف')),
           ],
           selected: {_channel},
-          onSelectionChanged: _loading ? null : (v) => setState(() { _channel = v.first; _codeSent = false; }),
+          onSelectionChanged: _loading ? null : (v) => setState(() { _channel = v.first; _codeSent = false; _sendError = null; }),
         ),
         const SizedBox(height: 14),
         OutlinedButton(
@@ -196,9 +210,14 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
                   ? 'إعادة إرسال الكود بعد $_cool ثانية'
                   : (_codeSent ? 'إعادة إرسال الكود' : 'إرسال الكود')),
         ),
+        if (_sendError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(_sendError!, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w700, height: 1.6)),
+          ),
         if (_codeSent) ...[
           const SizedBox(height: 10),
-          Text('تم إرسال الكود إلى $_sentTo', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w700)),
+          Text(_sentMessage, style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w700)),
           const SizedBox(height: 14),
           TextField(controller: _code, keyboardType: TextInputType.number, maxLength: 6, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'كود التأكيد (6 أرقام)', counterText: '')),
           const SizedBox(height: 10),

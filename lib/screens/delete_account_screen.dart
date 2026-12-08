@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_functions.dart';
+import '../services/otp_result.dart';
 import '../theme/app_theme.dart';
 
 /// حذف الحساب من داخل التطبيق (شرط آبل وجوجل بلاي).
@@ -386,6 +387,7 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
   bool _obscure = true;
   String? _error;
   String _sentTo = '';
+  String _sentMessage = '';
   int _cool = 0;
   Timer? _timer;
 
@@ -418,9 +420,9 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
     return 'تعذر تنفيذ الطلب. تأكد من الإنترنت وحاول تاني.';
   }
 
-  void _startCool() {
+  void _startCool([int seconds = kOtpResendSeconds]) {
     _timer?.cancel();
-    setState(() => _cool = 60);
+    setState(() => _cool = seconds);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
         t.cancel();
@@ -458,14 +460,29 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
       await user.getIdToken(true);
       final r = await _call('requestDeletionOtp', {'channel': _channel});
       if (!mounted) return;
-      setState(() {
-        _otpSent = true;
-        _sentTo = (r['sentTo'] ?? '').toString();
-      });
-      _startCool();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('بعتنالك كود تحقق${_sentTo.isEmpty ? '' : ' على $_sentTo'}')));
+      // النص من رد السيرفر (ok + channel) مش من اختيار المستخدم.
+      final res = interpretOtpSend(r, kind: OtpKind.account);
+      if (res.confirmed) {
+        setState(() {
+          _otpSent = true;
+          _sentTo = res.sentTo;
+          _sentMessage = res.message;
+          _error = null;
+        });
+        _startCool();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res.message)));
+      } else {
+        setState(() => _error = res.message);
+      }
     } catch (e) {
       if (mounted) setState(() => _error = _msg(e));
+      if (e is FirebaseFunctionsException && e.code == 'resource-exhausted') {
+        final w = parseWaitSeconds(details: e.details, message: e.message);
+        if (w != null && w > 0 && mounted) {
+          _startCool(w);
+          setState(() => _error = 'استنى $w ثانية قبل ما تطلب كود جديد.');
+        }
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -571,6 +588,10 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
           label: Text(_cool > 0 ? 'أعد الطلب بعد $_cool ثانية' : (_otpSent ? 'إرسال كود جديد' : 'إرسال كود التحقق')),
         ),
         if (_otpSent) ...[
+          if (_sentMessage.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(_sentMessage, style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w700, height: 1.6)),
+          ],
           const SizedBox(height: 16),
           const Text('كود التحقق', style: TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
