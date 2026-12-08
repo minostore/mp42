@@ -25,7 +25,6 @@ import 'screens/group_video_screen.dart';
 import 'screens/group_quiz_screen.dart';
 import 'screens/group_manage.dart';
 import 'screens/course_quiz_screen.dart';
-import 'screens/course_file_screen.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/offline_screen.dart';
 import 'screens/local_video_screen.dart';
@@ -131,7 +130,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/course/:courseId/quiz/:qid', builder: (context, state) => CourseQuizScreen(courseId: state.pathParameters['courseId']!, quizId: state.pathParameters['qid']!)),
       GoRoute(
         path: '/course/:courseId/file/:fid',
-        builder: (context, state) => CourseFileScreen(
+        builder: (context, state) => GroupPdfScreen(
           courseId: state.pathParameters['courseId']!,
           fileId: state.pathParameters['fid']!,
           title: state.uri.queryParameters['title'] ?? 'ملف',
