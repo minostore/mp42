@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../data/categories_tree.dart';
 import '../services/gender_rules.dart';
+import '../services/offer_rules.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
@@ -437,15 +438,30 @@ class MakeOfferScreen extends StatefulWidget {
 
 class _MakeOfferScreenState extends State<MakeOfferScreen> {
   final _details = TextEditingController();
+  final _price = TextEditingController();
   DateTime? _readyAt;
   bool _saving = false;
   String? _existingId;
   bool _loaded = false;
+  bool _priceReady = false;
+  /// ميزانية المستفهم كما هي محفوظة في مستند الاستفهام (قيمة السيرفر، مش محسوبة في التطبيق).
+  double? _budget;
+
+  double get _minPrice => minOfferPrice(_budget);
+
+  static String _money(num v) => moneyText(v);
 
   @override
   void initState() {
     super.initState();
     _loadExisting();
+  }
+
+  @override
+  void dispose() {
+    _details.dispose();
+    _price.dispose();
+    super.dispose();
   }
 
   Future<void> _loadExisting() async {
@@ -456,9 +472,18 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
         _existingId = q.docs.first.id;
         _details.text = (q.docs.first.data()['details'] ?? '').toString();
         _readyAt = parseDate(q.docs.first.data()['readyAt']);
+        final a = q.docs.first.data()['amount'];
+        if (a is num) {
+          _price.text = _money(a);
+          _priceReady = true;
+        }
       }
     }
     if (mounted) setState(() => _loaded = true);
+  }
+
+  void _snack(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
   }
 
   Future<void> _submit() async {
@@ -467,22 +492,37 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
     if (!await ensureIdentityVerified(context, what: 'تقدّم عرض تفهيم')) return;
     if (!mounted) return;
     if (_readyAt == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('حدّد موعد جاهزيتك للجلسة')));
+      _snack('حدّد موعد جاهزيتك للجلسة');
+      return;
+    }
+    final price = double.tryParse(_price.text.trim().replaceAll(',', '.'));
+    final priceError = offerPriceError(price, _budget);
+    if (priceError != null) {
+      _snack(priceError);
       return;
     }
     setState(() => _saving = true);
     try {
       final reqSnap = await _istifhams.doc(widget.requestId).get();
+      final req = reqSnap.data() ?? const <String, dynamic>{};
+      // بنقرا الميزانية من مستند الاستفهام وقت الإرسال كمان، لو اتغيرت بعد ما الشاشة اتفتحت.
+      final budgetRaw = req['amount'] ?? req['originalAmount'];
+      final budget = budgetRaw is num ? budgetRaw.toDouble() : null;
+      final freshError = offerPriceError(price, budget);
+      if (freshError != null) {
+        _snack(freshError);
+        return;
+      }
       final reason = await GenderRules.offerBlockReason(
         mufhemUid: user.uid,
-        mustafhemUid: (reqSnap.data()?['mustafhemId'] ?? '').toString(),
+        mustafhemUid: (req['mustafhemId'] ?? '').toString(),
       );
       if (reason != null) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
+        _snack(reason);
         return;
       }
       final col = _istifhams.doc(widget.requestId).collection('offers');
-      final base = {'readyAt': webDateTime(_readyAt!), 'details': _details.text.trim()};
+      final base = {'readyAt': webDateTime(_readyAt!), 'details': _details.text.trim(), 'amount': price};
       if (_existingId != null) {
         await col.doc(_existingId).update(base);
       } else {
@@ -490,22 +530,28 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
           'mufhemId': user.uid,
           'mufhemName': user.displayName ?? 'مفهم',
           'mufhemAvatar': '',
-          'amount': (reqSnap.data()?['amount'] is num) ? reqSnap.data()!['amount'] : 50,
           ...base,
           'status': 'pending',
           'createdAt': DateTime.now().toIso8601String(),
         });
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال عرضك بنجاح')));
+      _snack('تم إرسال عرضك بنجاح');
       // بعد ما المفهم يقدّم عرضه (يقبل الاستفهام) نفتح صفحة الاستفهام نفسها، مش صفحة عامة
       context.replace('/requests/${widget.requestId}');
     } catch (e) {
       if (mounted && await showIdentityRequiredIfNeeded(context, e, deniedCounts: true)) return;
+      // رسالة السيرفر زي ما هي لو رجع خطأ (مثلاً رفض سعر أقل من ميزانية المستفهم).
       final blocked = GenderRules.serverBlockMessage(e);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(blocked ?? 'فشل إرسال العرض: $e')));
+      String msg;
+      if (blocked != null) {
+        msg = blocked;
+      } else if (e is FirebaseFunctionsException && (e.message ?? '').trim().isNotEmpty) {
+        msg = e.message!.trim();
+      } else {
+        msg = 'فشل إرسال العرض: $e';
       }
+      _snack(msg);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -517,13 +563,23 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
       appBar: AppBar(title: const Text('تقديم عرض تفهيم')),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: const EdgeInsets.all(16), children: [
-              StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                stream: _istifhams.doc(widget.requestId).snapshots(),
-                builder: (_, s) {
-                  final r = s.data?.data();
-                  if (r == null) return const SizedBox.shrink();
-                  return Card(
+          : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: _istifhams.doc(widget.requestId).snapshots(),
+              builder: (context, s) {
+                final r = s.data?.data();
+                if (r == null) return const Center(child: CircularProgressIndicator());
+                // ميزانية المستفهم: القيمة المحفوظة في الاستفهام (قيمة السيرفر) مش قيمة محسوبة في التطبيق.
+                final rawBudget = r['amount'] ?? r['originalAmount'];
+                final budget = rawBudget is num ? rawBudget.toDouble() : null;
+                if (budget != _budget) {
+                  _budget = budget;
+                  if (!_priceReady) {
+                    _price.text = _money(minOfferPrice(budget));
+                    _priceReady = true;
+                  }
+                }
+                return ListView(padding: const EdgeInsets.all(16), children: [
+                  Card(
                     color: AppColors.primaryDark,
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -533,27 +589,48 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                         Text((r['title'] ?? '').toString(), style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
                       ]),
                     ),
-                  );
-                },
-              ),
-              const SizedBox(height: 16),
-              const Text('موعد جاهزيتك للجلسة', style: TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final d = await pickDateTime(context);
-                  if (d != null) setState(() => _readyAt = d);
-                },
-                icon: const Icon(Icons.event),
-                label: Text(_readyAt == null ? 'اختر التاريخ والوقت' : prettyDateTime(_readyAt!.toIso8601String())),
-              ),
-              const SizedBox(height: 16),
-              const Text('خطة الشرح الخاصة بك', style: TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              TextField(controller: _details, maxLines: 6, decoration: const InputDecoration(hintText: 'اشرح كيف ستساعد المستفهم...')),
-              const SizedBox(height: 20),
-              ElevatedButton(onPressed: _saving ? null : _submit, child: Text(_saving ? 'جارٍ الإرسال...' : (_existingId == null ? 'إرسال العرض' : 'حفظ التعديل'))),
-            ]),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('موعد جاهزيتك للجلسة', style: TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final d = await pickDateTime(context);
+                      if (d != null) setState(() => _readyAt = d);
+                    },
+                    icon: const Icon(Icons.event),
+                    label: Text(_readyAt == null ? 'اختر التاريخ والوقت' : prettyDateTime(_readyAt!.toIso8601String())),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(children: [
+                    const Text('سعر عرضك', style: TextStyle(fontWeight: FontWeight.w800)),
+                    const Spacer(),
+                    Flexible(
+                      child: Text(
+                        budget == null ? 'ميزانية المستفهم: غير محددة' : 'ميزانية المستفهم: ${_money(budget)} ج.م',
+                        textAlign: TextAlign.left,
+                        style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _price,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'السعر (ج.م)',
+                      helperText: 'الحد الأدنى ${_money(_minPrice)} ج.م${budget != null ? ' — لازم يكون مساوي أو أعلى من ميزانية المستفهم' : ''}',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('خطة الشرح الخاصة بك', style: TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  TextField(controller: _details, maxLines: 6, decoration: const InputDecoration(hintText: 'اشرح كيف ستساعد المستفهم...')),
+                  const SizedBox(height: 20),
+                  ElevatedButton(onPressed: _saving ? null : _submit, child: Text(_saving ? 'جارٍ الإرسال...' : (_existingId == null ? 'إرسال العرض' : 'حفظ التعديل'))),
+                ]);
+              },
+            ),
     );
   }
 }
