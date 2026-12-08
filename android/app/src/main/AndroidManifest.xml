@@ -53,7 +53,17 @@
                 <data android:scheme="fahmny" />
             </intent-filter>
 
-            <!-- Verified web links for course lessons 2+ -->
+            <!-- Verified web links: https://www.fahemt.online/requests/<id> و /meeting/<id>
+                 تفتح التطبيق مباشرة (تتحقق عبر /.well-known/assetlinks.json). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.fahemt.online" android:pathPrefix="/requests/" />
+                <data android:scheme="https" android:host="www.fahemt.online" android:pathPrefix="/meeting/" />
+                <data android:scheme="https" android:host="fahemt.online" android:pathPrefix="/requests/" />
+                <data android:scheme="https" android:host="fahemt.online" android:pathPrefix="/meeting/" />
+            </intent-filter>
 
         </activity>
 

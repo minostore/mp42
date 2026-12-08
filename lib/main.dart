@@ -14,6 +14,7 @@ import 'widgets/update_gate.dart';
 import 'widgets/mini_player_bar.dart';
 import 'services/notification_service.dart';
 import 'services/notification_router.dart';
+import 'services/pending_route.dart';
 import 'services/connectivity_service.dart';
 import 'services/firebase_bootstrap.dart';
 import 'services/error_center.dart';
@@ -112,7 +113,13 @@ class _MasarAppState extends State<MasarApp> {
         FirebaseMessaging.onMessageOpenedApp.listen((message) {
           if (!mounted) return;
           final route = NotificationRouter.routeFor(message.data);
-          if (route != null && route.isNotEmpty) router.push(route);
+          if (route == null || route.isEmpty) return;
+          // مسجّل؟ نفتح الوجهة فورًا. مش مسجّل؟ نحفظها وتُفتح بعد الدخول.
+          if (FirebaseAuth.instance.currentUser == null) {
+            PendingRoute.set(route);
+            return;
+          }
+          router.push(route);
         });
       } catch (_) {}
 
@@ -120,7 +127,12 @@ class _MasarAppState extends State<MasarApp> {
         final message = await FirebaseMessaging.instance.getInitialMessage();
         if (!mounted || message == null) return;
         final route = NotificationRouter.routeFor(message.data);
-        if (route != null && route.isNotEmpty) router.push(route);
+        if (route == null || route.isEmpty) return;
+        if (FirebaseAuth.instance.currentUser == null) {
+          PendingRoute.set(route);
+          return;
+        }
+        router.push(route);
       } catch (_) {}
     } catch (_) {
       // Messaging is optional during startup. It must never blank the app.
