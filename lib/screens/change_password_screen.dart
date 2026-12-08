@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../services/api_functions.dart';
 import '../services/auth_service.dart';
 import '../services/otp_result.dart';
+import '../services/wa_verify.dart';
 
 /// تغيير كلمة المرور:
 ///  1) الطريقة العادية: كلمة المرور الحالية ثم الجديدة وتأكيدها.
@@ -32,6 +33,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   int _cool = 0;
   String _sentMessage = '';
   String? _sendError;
+  /// رقم المستخدم اللي اتفتح عليه واتساب (مسار الهاتف).
+  String _phoneDigits = '';
   Timer? _coolTimer;
 
   @override
@@ -90,6 +93,32 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     });
   }
 
+  /// مسار الهاتف: مفيش «إرسال كود». نفتح واتساب برسالة «كود» جاهزة والبوت يرد بالكود.
+  Future<void> _openPhoneVerify() async {
+    if (_loading) return;
+    setState(() { _loading = true; _sendError = null; });
+    try {
+      final phone = await currentUserPhoneDigits();
+      if (phone.isEmpty) {
+        if (mounted) setState(() => _sendError = 'مفيش رقم موبايل على حسابك. استخدم البريد الإلكتروني.');
+        return;
+      }
+      final r = await launchWhatsappVerify(phone: phone, purpose: 'verify', word: kWaWordPassword);
+      if (!mounted) return;
+      if (r.launched) {
+        setState(() {
+          _phoneDigits = phone;
+          _codeSent = true;
+          _sentMessage = 'ابعت الرسالة الجاهزة في واتساب والبوت يرد بكود من 6 أرقام، اكتبه هنا. الكود صالح ${(r.expiresInSeconds / 60).round()} دقائق.';
+        });
+      } else {
+        setState(() => _sendError = r.error ?? 'تعذر فتح واتساب.');
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _sendCode() async {
     if (_loading || _cool > 0) return;
     setState(() { _loading = true; _sendError = null; });
@@ -129,10 +158,15 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     final email = FirebaseAuth.instance.currentUser?.email ?? '';
     setState(() => _loading = true);
     try {
-      await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('confirmPasswordChangeWithCode').call<Map<String, dynamic>>({
-        'code': _code.text.trim(),
-        'newPassword': _newPass.text,
-      });
+      final payload = <String, dynamic>{'code': _code.text.trim(), 'newPassword': _newPass.text};
+      if (_channel == 'phone') {
+        // كود واتساب: نتحقق منه الأول (verifyWhatsappOtp) ونبعت الإثبات مع طلب تغيير كلمة المرور.
+        final v = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('verifyWhatsappOtp').call<Map<String, dynamic>>({'phone': _phoneDigits, 'code': _code.text.trim()});
+        final proof = (v.data['proof'] ?? '').toString();
+        if (proof.isEmpty) throw Exception('لم يصل إثبات التحقق من الخادم');
+        payload..['channel'] = 'phone'..['phone'] = _phoneDigits..['proof'] = proof;
+      }
+      await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('confirmPasswordChangeWithCode').call<Map<String, dynamic>>(payload);
       // تغيير الباسورد من الخادم قد يُنهي الجلسة الحالية: ندخل بالكلمة الجديدة لنبقى مسجلين
       if (email.isNotEmpty) {
         try { await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: _newPass.text); } catch (_) {}
@@ -202,14 +236,21 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
           onSelectionChanged: _loading ? null : (v) => setState(() { _channel = v.first; _codeSent = false; _sendError = null; }),
         ),
         const SizedBox(height: 14),
-        OutlinedButton(
-          onPressed: (_loading || _cool > 0) ? null : _sendCode,
-          child: _loading && !_codeSent
-              ? _spinner()
-              : Text(_cool > 0
-                  ? 'إعادة إرسال الكود بعد $_cool ثانية'
-                  : (_codeSent ? 'إعادة إرسال الكود' : 'إرسال الكود')),
-        ),
+        if (_channel == 'phone')
+          ElevatedButton.icon(
+            onPressed: _loading ? null : _openPhoneVerify,
+            icon: const Icon(Icons.chat),
+            label: _loading && !_codeSent ? _spinner() : const Text('التحقق من الرقم'),
+          )
+        else
+          OutlinedButton(
+            onPressed: (_loading || _cool > 0) ? null : _sendCode,
+            child: _loading && !_codeSent
+                ? _spinner()
+                : Text(_cool > 0
+                    ? 'إعادة إرسال الكود بعد $_cool ثانية'
+                    : (_codeSent ? 'إعادة إرسال الكود' : 'إرسال الكود')),
+          ),
         if (_sendError != null)
           Padding(
             padding: const EdgeInsets.only(top: 10),

@@ -31,6 +31,7 @@ class AccountSecurityScreen extends StatelessWidget {
             },
           ),
           const SizedBox(height: 12),
+          ListTile(leading: const Icon(Icons.verified_user_outlined), title: const Text('توثيق رقم الموبايل'), trailing: const Icon(Icons.chevron_left), onTap: () => context.push('/verify-phone')),
           ListTile(leading: const Icon(Icons.lock_outline), title: const Text('تغيير كلمة المرور'), trailing: const Icon(Icons.chevron_left), onTap: () => context.push('/change-password')),
           const Padding(padding: EdgeInsets.all(12), child: Text('إدارة الجلسات تعتمد على رموز تسجيل الدخول المسجلة؛ يمكن إنهاء الجلسات من إعدادات الحساب عند توفر إدارة الجلسات على الخادم.', style: TextStyle(color: Colors.grey))),
         ],

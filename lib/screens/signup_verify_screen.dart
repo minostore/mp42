@@ -92,8 +92,6 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
   bool _emailExists = false;
   /// السيرفر بيفرض 60 ثانية بين الإرسالات (وبيرجّع الثواني الفعلية في رسالة الخطأ).
   static const int _resendGap = kOtpResendSeconds;
-  /// آخر مسار استُخدم للهاتف: 'inbound' أو 'send'، وإعادة الإرسال بتكرر نفس المسار.
-  String _lastPhoneMode = 'inbound';
   String? _createError;
 
   @override
@@ -101,7 +99,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     super.initState();
     if (widget.autoSend) {
       // الهاتف: المستخدم هو اللي يبدأ من زرار واتساب (توكن جاهز)، فمفيش إرسال تلقائي.
-      _phoneInfo = 'اضغط «افتح واتساب وابعت كود تحقق» وابعت الرسالة الجاهزة، والبوت يرد فورًا بكود من 6 أرقام.';
+      _phoneInfo = 'اضغط «التحقق من الرقم» وابعت الرسالة الجاهزة في واتساب، والبوت يرد فورًا بكود من 6 أرقام.';
       _sendEmailCode();
     }
   }
@@ -165,7 +163,6 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         'purpose': 'register',
         'mode': 'inbound',
       });
-      _lastPhoneMode = 'inbound';
       final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
       _bot = (r.data['bot'] ?? '').toString();
       if (mounted) {
@@ -187,45 +184,6 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
       if (mounted) setState(() => _sendingPhone = false);
     }
   }
-
-  /// مسار بديل: البوت يرسل الكود إلى الرقم مباشرة.
-  Future<void> _sendPhoneCodeDirect() async {
-    if (_sendingPhone || _phoneCool > 0 || _phoneVerified) return;
-    setState(() {
-      _sendingPhone = true;
-      _phoneError = null;
-      _phoneInfo = null;
-    });
-    try {
-      final r = await _fn('sendWhatsappOtp').call<Map<String, dynamic>>({
-        'phone': widget.draft.phoneDigits,
-        'purpose': 'register',
-        'mode': 'send',
-      });
-      _lastPhoneMode = 'send';
-      final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
-      if (mounted) {
-        setState(() {
-          _phoneExists = r.data['exists'] == true;
-          if (res.confirmed) {
-            _phoneInfo = res.message;
-          } else {
-            _phoneInfo = null;
-            _phoneError = res.message;
-          }
-        });
-      }
-      if (res.confirmed) _startCooldown(phone: true);
-    } catch (e) {
-      if (mounted) setState(() => _phoneError = '${_msg(e)}\nجرّب «افتح واتساب وأرسل كود التحقق».');
-      _syncWaitFromError(e, phone: true);
-    } finally {
-      if (mounted) setState(() => _sendingPhone = false);
-    }
-  }
-
-  /// إعادة الإرسال تكرر آخر مسار استُخدم (واتساب مباشر أو inbound).
-  Future<void> _resendPhone() => _lastPhoneMode == 'send' ? _sendPhoneCodeDirect() : _sendPhoneCode();
 
   /// لو السيرفر قال «استنى N ثانية» نظبط العدّاد على القيمة دي بدل رقم ثابت.
   void _syncWaitFromError(Object e, {required bool phone}) {
@@ -261,7 +219,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         await _sendPhoneCode();
         if (_phoneError != null) return;
         final bot = _bot.isNotEmpty ? _bot : _fallbackBot;
-        link = 'https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}';
+        link = 'https://wa.me/$bot?text=${Uri.encodeComponent('كود تحقق')}';
       }
     }
     final ok = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
@@ -465,26 +423,21 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
               error: _phoneError,
               buttonLabel: 'توثيق الهاتف',
               onVerify: _verifyPhone,
-              onResend: _resendPhone,
+              onResend: _sendPhoneCode,
+              hideResend: true,
               primaryAction: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 ElevatedButton.icon(
                   onPressed: _sendingPhone ? null : _openWhatsapp,
                   icon: const Icon(Icons.chat),
-                  label: const Text('افتح واتساب وابعت كود تحقق'),
+                  label: const Text('التحقق من الرقم'),
                   style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'هيفتحلك المحادثة مع فهمت ورسالة «كود التحقق» جاهزة. ابعتها من نفس الرقم والبوت بيرد فورًا بكود من 6 أرقام، اكتبه هنا.',
+                  'هيفتحلك واتساب برسالة جاهزة. ابعتها من نفس الرقم والبوت بيرد فورًا بكود من 6 أرقام، اكتبه هنا.',
                   style: TextStyle(color: AppColors.muted, height: 1.6, fontSize: 13),
                 ),
               ]),
-              fallbackAction: _phoneVerified
-                  ? null
-                  : TextButton(
-                      onPressed: _sendingPhone || _phoneCool > 0 ? null : _sendPhoneCodeDirect,
-                      child: const Text('جرّب إرسال الكود مباشرة (ممكن ما يوصلش)'),
-                    ),
             ),
             const SizedBox(height: 16),
             _otpCard(
@@ -619,6 +572,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     Widget? extraAction,
     Widget? fallbackAction,
     Widget? primaryAction,
+    bool hideResend = false,
   }) {
     final enabled = !verified && !busy && controller.text.trim().length == 6;
     return Container(
@@ -668,7 +622,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
               : Text(buttonLabel),
         ),
-        if (!verified)
+        if (!verified && !hideResend)
           // Wrap بدل Row: زرار إعادة الإرسال + زر واتساب أطول من عرض الشاشات الضيقة
           Wrap(
             spacing: 4,
