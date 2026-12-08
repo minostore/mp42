@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/api_functions.dart';
 import '../services/otp_result.dart';
 import '../services/wa_otp_link.dart';
+import '../services/wa_verify.dart';
 import '../theme/app_theme.dart';
 
 /// التحقق من رقم الواتساب عند التسجيل. يرجع (عبر Navigator.pop) نص الإثبات proof عند النجاح، أو null عند الإلغاء.
@@ -88,7 +89,7 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
           _exists = f.data['exists'] == true;
           final bot = (f.data['bot'] ?? '').toString();
           _bot = bot.isNotEmpty ? bot : '201203867635';
-          link = 'https://wa.me/$_bot?text=${Uri.encodeComponent('كود تحقق')}';
+          link = 'https://wa.me/$_bot?text=${Uri.encodeComponent(kWaWordVerify)}';
           _info = res.message;
         }
       }

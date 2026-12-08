@@ -6,7 +6,7 @@ import '../services/otp_result.dart';
 import '../services/wa_verify.dart';
 import '../theme/app_theme.dart';
 
-/// توثيق رقم الموبايل من إعدادات الحساب: «التحقق من الرقم» يفتح واتساب برسالة «كود تحقق» جاهزة،
+/// توثيق رقم الموبايل من إعدادات الحساب: «التحقق من الرقم» يفتح واتساب برسالة «كود» جاهزة،
 /// والبوت يرد بالكود. بعد كتابته: verifyWhatsappOtp ثم markPhoneVerified.
 class VerifyPhoneScreen extends StatefulWidget {
   const VerifyPhoneScreen({super.key});
