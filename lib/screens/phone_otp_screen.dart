@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_functions.dart';
 import '../services/otp_result.dart';
+import '../services/wa_otp_link.dart';
 import '../theme/app_theme.dart';
 
 /// التحقق من رقم الواتساب عند التسجيل. يرجع (عبر Navigator.pop) نص الإثبات proof عند النجاح، أو null عند الإلغاء.
@@ -60,26 +61,41 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
     });
   }
 
-  /// المسار الأساسي: المستخدم يرسل «كود التحقق» لبوت الواتساب فيرد عليه بالكود.
+  String _waLink = '';
+  DateTime? _waLinkExpires;
+
+  /// المسار الأساسي: رابط واتساب جاهز فيه توكن (wa-otp/start)، وfallback على sendWhatsappOtp inbound.
   Future<void> _openWhatsapp() async {
-    if (_busy || _cool > 0) return;
+    if (_busy) return;
     setState(() { _busy = true; _error = null; _info = null; });
     try {
-      final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('sendWhatsappOtp')
-          .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'inbound'});
-      final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
-      final bot = (r.data['bot'] ?? '').toString();
-      if (res.outcome == OtpOutcome.notConfirmed) throw Exception('تعذر تجهيز الكود. أعد المحاولة بعد دقيقة.');
-      _lastMode = 'inbound';
-      _bot = bot.isNotEmpty ? bot : '201203867635';
+      var link = (_waLink.isNotEmpty && _waLinkExpires != null && DateTime.now().isBefore(_waLinkExpires!)) ? _waLink : '';
+      if (link.isEmpty) {
+        final r = await startWaOtp(phone: widget.phone, purpose: 'register');
+        if (r.ok) {
+          link = r.link;
+          _waLink = r.link;
+          _waLinkExpires = DateTime.now().add(Duration(seconds: r.expiresInSeconds - 15));
+          _info = 'ابعت الرسالة الجاهزة في واتساب والبوت يرد بكود من 6 أرقام. الكود صالح ${(r.expiresInSeconds / 60).round()} دقائق.';
+        } else if (r.rateLimited) {
+          if (mounted) setState(() => _error = r.error ?? 'طلبت روابط كتير في آخر ساعة. جرّب بعد شوية.');
+          return;
+        } else {
+          final f = await FirebaseFunctions.instanceFor(region: 'us-central1')
+              .httpsCallable('sendWhatsappOtp')
+              .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'inbound'});
+          final res = interpretOtpSend(Map<String, dynamic>.from(f.data), kind: OtpKind.whatsapp);
+          if (res.outcome == OtpOutcome.notConfirmed) throw Exception('تعذر تجهيز الكود. أعد المحاولة بعد دقيقة.');
+          _exists = f.data['exists'] == true;
+          final bot = (f.data['bot'] ?? '').toString();
+          _bot = bot.isNotEmpty ? bot : '201203867635';
+          link = 'https://wa.me/$_bot?text=${Uri.encodeComponent('كود التحقق')}';
+          _info = res.message;
+        }
+      }
       _asked = true;
-      _exists = r.data['exists'] == true;
-      _startCooldown();
-      final uri = Uri.parse('https://wa.me/$_bot?text=${Uri.encodeComponent('كود التحقق')}');
-      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok && mounted) setState(() => _error = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم +$_bot يدويًا.');
-      if (mounted) setState(() => _info = res.message);
+      final ok = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
+      if (!ok && mounted) setState(() => _error = 'تعذر فتح واتساب. افتح هذا الرابط يدويًا: $link');
     } catch (e) {
       if (mounted) setState(() => _error = _msg(e));
       _syncWait(e);

@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/active_istifham.dart';
 import '../services/api_functions.dart';
 import '../services/otp_result.dart';
+import '../services/wa_otp_link.dart';
 import '../theme/app_theme.dart';
 
 /// بيانات نموذج التسجيل التي تُجمع قبل التوثيق. لا يُكتب أي حساب في قاعدة البيانات
@@ -59,6 +60,12 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
   final _emailCode = TextEditingController();
 
   String _bot = '';
+  /// الإيميل الحالي (ممكن يتصحح من اقتراح السيرفر بعد خطأ إملائي).
+  late String _email = widget.draft.email;
+  String? _emailSuggestion;
+  /// رابط واتساب الجاهز (فيه التوكن) وصلاحيته، عشان ما نستهلكش حد الـ3 في الساعة.
+  String _waLink = '';
+  DateTime? _waLinkExpires;
   String _phoneProof = '';
   String _emailProof = '';
   bool _phoneVerified = false;
@@ -93,7 +100,8 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
   void initState() {
     super.initState();
     if (widget.autoSend) {
-      _sendPhoneCode();
+      // الهاتف: المستخدم هو اللي يبدأ من زرار واتساب (توكن جاهز)، فمفيش إرسال تلقائي.
+      _phoneInfo = 'اضغط «افتح واتساب وابعت كود تحقق» وابعت الرسالة الجاهزة، والبوت يرد فورًا بكود من 6 أرقام.';
       _sendEmailCode();
     }
   }
@@ -231,13 +239,34 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
   static const String _fallbackBot = '201203867635';
 
   Future<void> _openWhatsapp() async {
-    // نتأكد إن الكود اتجهز على السيرفر (inbound) وناخد رقم البوت منه.
-    if (_phoneCool == 0 || _bot.isEmpty) await _sendPhoneCode();
-    final bot = _bot.isNotEmpty ? _bot : _fallbackBot;
-    final uri = Uri.parse('https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}');
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (_sendingPhone) return;
+    // 1) رابط جاهز لسه صالح: نفتحه من غير طلب جديد (السيرفر بيحدّد 3 توكنات في الساعة للرقم).
+    final cached = _waLink.isNotEmpty && _waLinkExpires != null && DateTime.now().isBefore(_waLinkExpires!);
+    var link = cached ? _waLink : '';
+    if (link.isEmpty) {
+      setState(() { _sendingPhone = true; _phoneError = null; });
+      final r = await startWaOtp(phone: widget.draft.phoneDigits, purpose: 'register');
+      if (!mounted) return;
+      setState(() => _sendingPhone = false);
+      if (r.ok) {
+        link = r.link;
+        _waLink = r.link;
+        _waLinkExpires = DateTime.now().add(Duration(seconds: r.expiresInSeconds - 15));
+        setState(() => _phoneInfo = 'اتفتحت المحادثة. ابعت الرسالة الجاهزة والبوت يرد بكود من 6 أرقام، اكتبه هنا.${r.maskedPhone.isEmpty ? '' : ' (${r.maskedPhone})'} الكود صالح ${(r.expiresInSeconds / 60).round()} دقائق.');
+      } else if (r.rateLimited) {
+        setState(() => _phoneError = r.error ?? 'طلبت روابط كتير في آخر ساعة. جرّب بعد شوية.');
+        return;
+      } else {
+        // 2) fallback: sendWhatsappOtp (inbound) وبنبني الرابط بنفسنا.
+        await _sendPhoneCode();
+        if (_phoneError != null) return;
+        final bot = _bot.isNotEmpty ? _bot : _fallbackBot;
+        link = 'https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}';
+      }
+    }
+    final ok = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
     if (!ok && mounted) {
-      setState(() => _phoneError = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم +$bot يدويًا.');
+      setState(() => _phoneError = 'تعذر فتح واتساب. افتح هذا الرابط يدويًا: $link');
     }
   }
 
@@ -289,11 +318,12 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
       _emailInfo = null;
     });
     try {
-      final r = await _fn('sendSignupEmailOtp').call<Map<String, dynamic>>({'email': widget.draft.email});
+      final r = await _fn('sendSignupEmailOtp').call<Map<String, dynamic>>({'email': _email});
+      _emailSuggestion = null;
       final data = Map<String, dynamic>.from(r.data);
       // لو السيرفر مرجعش ok صراحة بس رجّع sent=true نعتبره تأكيد (دالة التسجيل القديمة).
       if (data['ok'] == null && data['sent'] == true) data['ok'] = true;
-      final res = interpretOtpSend(data, kind: OtpKind.signupEmail, target: widget.draft.email);
+      final res = interpretOtpSend(data, kind: OtpKind.signupEmail, target: _email);
       if (mounted) {
         setState(() {
           _emailExists = r.data['exists'] == true;
@@ -307,7 +337,8 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
       }
       if (res.confirmed) _startCooldown(phone: false, seconds: kOtpEmailSignupResendSeconds);
     } catch (e) {
-      if (mounted) setState(() => _emailError = _msg(e));
+      final sug = e is FirebaseFunctionsException ? emailSuggestionFrom(e.details) : null;
+      if (mounted) setState(() { _emailError = _msg(e); _emailSuggestion = sug; });
       _syncWaitFromError(e, phone: false);
     } finally {
       if (mounted) setState(() => _sendingEmail = false);
@@ -326,7 +357,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     });
     try {
       final r = await _fn('verifySignupEmailOtp').call<Map<String, dynamic>>({
-        'email': widget.draft.email,
+        'email': _email,
         'code': code,
       });
       _emailProof = (r.data['emailProof'] ?? r.data['proof'] ?? '').toString();
@@ -360,7 +391,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     final d = widget.draft;
     try {
       final r = await _fn('completeSignup').call<Map<String, dynamic>>({
-        'email': d.email,
+        'email': _email,
         'password': d.password,
         'phone': d.phoneDigits,
         'phoneProof': _phoneProof,
@@ -458,7 +489,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
             const SizedBox(height: 16),
             _otpCard(
               title: 'توثيق الإيميل',
-              subtitle: widget.draft.email,
+              subtitle: _email,
               icon: Icons.alternate_email,
               controller: _emailCode,
               verified: _emailVerified,
@@ -470,6 +501,22 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
               buttonLabel: 'توثيق الإيميل',
               onVerify: _verifyEmail,
               onResend: _sendEmailCode,
+              fallbackAction: _emailSuggestion == null || _emailVerified
+                  ? null
+                  : FilledButton.tonal(
+                      onPressed: _sendingEmail
+                          ? null
+                          : () {
+                              setState(() {
+                                _email = _emailSuggestion!;
+                                _emailSuggestion = null;
+                                _emailError = null;
+                                _emailCool = 0;
+                              });
+                              _sendEmailCode();
+                            },
+                      child: Text('صحّح الإيميل إلى $_emailSuggestion وأعد الإرسال', textDirection: TextDirection.ltr),
+                    ),
             ),
             if (!both && (_phoneExists || _emailExists)) ...[
               const SizedBox(height: 12),
