@@ -78,6 +78,11 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
 
   bool _creating = false;
   bool _done = false;
+  /// السيرفر بيرجّع exists: الرقم/الإيميل مسجّل بحساب قديم → نرشد المستخدم لتسجيل الدخول.
+  bool _phoneExists = false;
+  bool _emailExists = false;
+  /// السيرفر بيسمح بإرسال كود جديد كل 30 ثانية (10 مرات في الساعة).
+  static const int _resendGap = 30;
   String? _createError;
 
   @override
@@ -102,16 +107,21 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
 
   String _msg(Object e) {
     if (e is FirebaseFunctionsException) {
-      if (e.code == 'resource-exhausted') return 'محاولات كثيرة، انتظر قليلًا ثم أعد المحاولة.';
+      if (e.code == 'resource-exhausted') {
+        final d = e.details;
+        final wait = d is Map ? int.tryParse('${d['retryAfterSeconds'] ?? d['waitSeconds'] ?? ''}') : null;
+        if (wait != null && wait > 0) return 'محاولات كثيرة. جرّب تاني بعد $wait ثانية.';
+        return e.message ?? 'محاولات كثيرة، انتظر قليلًا ثم أعد المحاولة.';
+      }
       return e.message ?? e.code;
     }
     return e.toString();
   }
 
-  void _startCooldown({required bool phone}) {
+  void _startCooldown({required bool phone, int seconds = _resendGap}) {
     final timer = phone ? _phoneTimer : _emailTimer;
     timer?.cancel();
-    setState(() => phone ? _phoneCool = 60 : _emailCool = 60);
+    setState(() => phone ? _phoneCool = seconds : _emailCool = seconds);
     final t = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
         t.cancel();
@@ -148,9 +158,12 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
       _bot = bot;
       _startCooldown(phone: true);
       if (mounted) {
-        setState(() => _phoneInfo = bot.isEmpty
-            ? 'اضغط «إرسال الكود على واتساب» ليصلك كود من 6 أرقام.'
-            : 'اضغط «افتح واتساب وأرسل كود التحقق» من نفس الرقم، وسيرد عليك البوت بكود من 6 أرقام.');
+        setState(() {
+          _phoneExists = r.data['exists'] == true;
+          _phoneInfo = bot.isEmpty
+              ? 'اضغط «إرسال الكود على واتساب» ليصلك كود من 6 أرقام.'
+              : 'اضغط «افتح واتساب وأرسل كود التحقق» من نفس الرقم، وسيرد عليك البوت بكود من 6 أرقام.';
+        });
       }
     } catch (e) {
       if (mounted) setState(() => _phoneError = _msg(e));
@@ -168,13 +181,18 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
       _phoneInfo = null;
     });
     try {
-      await _fn('sendWhatsappOtp').call<Map<String, dynamic>>({
+      final r = await _fn('sendWhatsappOtp').call<Map<String, dynamic>>({
         'phone': widget.draft.phoneDigits,
         'purpose': 'register',
         'mode': 'send',
       });
       _startCooldown(phone: true);
-      if (mounted) setState(() => _phoneInfo = 'أرسلنا كودًا من 6 أرقام على واتساب. اكتبه في الحقل.');
+      if (mounted) {
+        setState(() {
+          _phoneExists = r.data['exists'] == true;
+          _phoneInfo = 'أرسلنا كودًا من 6 أرقام على واتساب. اكتبه في الحقل.';
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _phoneError = '${_msg(e)}\nجرّب «افتح واتساب وأرسل كود التحقق».');
     } finally {
@@ -242,10 +260,13 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
       _emailInfo = null;
     });
     try {
-      await _fn('sendSignupEmailOtp').call<Map<String, dynamic>>({'email': widget.draft.email});
+      final r = await _fn('sendSignupEmailOtp').call<Map<String, dynamic>>({'email': widget.draft.email});
       _startCooldown(phone: false);
       if (mounted) {
-        setState(() => _emailInfo = 'أرسلنا كودًا من 6 أرقام إلى ${widget.draft.email}. لو مش لاقيه بص في مجلد الرسائل غير المرغوب فيها.');
+        setState(() {
+          _emailExists = r.data['exists'] == true;
+          _emailInfo = 'أرسلنا كودًا من 6 أرقام إلى ${widget.draft.email}. لو مش لاقيه بص في مجلد الرسائل غير المرغوب فيها.';
+        });
       }
     } catch (e) {
       if (mounted) setState(() => _emailError = _msg(e));
@@ -401,6 +422,31 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
               onVerify: _verifyEmail,
               onResend: _sendEmailCode,
             ),
+            if (!both && (_phoneExists || _emailExists)) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: const Color(0xFFFFF7E6), borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.gold)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('البيانات دي مسجّلة بالفعل على فهمت', style: TextStyle(fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 4),
+                  Text(
+                    _phoneExists && _emailExists
+                        ? 'رقم الهاتف والإيميل مستخدمين في حساب موجود. لو الحساب ده بتاعك سجّل الدخول بدل ما تعمل حساب جديد.'
+                        : _phoneExists
+                            ? 'رقم الهاتف مستخدم في حساب موجود. لو الحساب ده بتاعك سجّل الدخول بدل ما تعمل حساب جديد.'
+                            : 'الإيميل مستخدم في حساب موجود. لو الحساب ده بتاعك سجّل الدخول بدل ما تعمل حساب جديد.',
+                    style: const TextStyle(height: 1.7),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => context.go('/login'),
+                    icon: const Icon(Icons.login),
+                    label: const Text('تسجيل الدخول بحسابي'),
+                  ),
+                ]),
+              ),
+            ],
             const SizedBox(height: 20),
             Container(
               padding: const EdgeInsets.all(14),
@@ -528,7 +574,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
           Row(children: [
             TextButton(
               onPressed: sending || cool > 0 ? null : onResend,
-              child: Text(cool > 0 ? 'إعادة الإرسال بعد $cool ثانية' : 'إرسال كود جديد'),
+              child: Text(cool > 0 ? 'إعادة إرسال الكود بعد $cool ثانية' : 'إعادة إرسال الكود'),
             ),
             if (extraAction != null) extraAction,
           ]),

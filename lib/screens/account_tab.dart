@@ -82,13 +82,6 @@ class AccountTab extends StatelessWidget {
                   onTap: () => context.push('/admin-control'),
                 ),
               ListTile(
-                leading: const Icon(Icons.badge_outlined),
-                title: const Text('توثيق الهوية'),
-                subtitle: const Text('وثّق هويتك لإنشاء المجموعات وتقديم العروض'),
-                trailing: const Icon(Icons.chevron_left),
-                onTap: () => context.push('/identity'),
-              ),
-              ListTile(
                 leading: const Icon(Icons.verified_user_outlined),
                 title: const Text('أمان الحساب والأجهزة'),
                 subtitle: Text(user.email ?? 'إدارة الأمان والأجهزة'),

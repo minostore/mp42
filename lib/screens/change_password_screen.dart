@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
@@ -25,6 +27,9 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   String _channel = 'email'; // email | phone
   bool _codeSent = false;
   String _sentTo = '';
+  /// السيرفر بيسمح بكود جديد كل 30 ثانية.
+  int _cool = 0;
+  Timer? _coolTimer;
 
   @override
   void dispose() {
@@ -32,6 +37,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     _newPass.dispose();
     _confirm.dispose();
     _code.dispose();
+    _coolTimer?.cancel();
     super.dispose();
   }
 
@@ -71,7 +77,18 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     }
   }
 
+  void _startCooldown([int seconds = 30]) {
+    _coolTimer?.cancel();
+    setState(() => _cool = seconds);
+    _coolTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() => _cool = _cool > 0 ? _cool - 1 : 0);
+      if (_cool == 0) t.cancel();
+    });
+  }
+
   Future<void> _sendCode() async {
+    if (_loading || _cool > 0) return;
     setState(() => _loading = true);
     try {
       final r = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('requestPasswordChangeCode').call<Map<String, dynamic>>({'channel': _channel});
@@ -80,6 +97,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
         _codeSent = true;
         _sentTo = (r.data['sentTo'] ?? '').toString();
       });
+      _startCooldown();
       _snack('تم إرسال الكود');
     } on FirebaseFunctionsException catch (e) {
       _snack(e.message ?? 'تعذر إرسال الكود');
@@ -170,7 +188,14 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
           onSelectionChanged: _loading ? null : (v) => setState(() { _channel = v.first; _codeSent = false; }),
         ),
         const SizedBox(height: 14),
-        OutlinedButton(onPressed: _loading ? null : _sendCode, child: _loading && !_codeSent ? _spinner() : Text(_codeSent ? 'إعادة إرسال الكود' : 'إرسال الكود')),
+        OutlinedButton(
+          onPressed: (_loading || _cool > 0) ? null : _sendCode,
+          child: _loading && !_codeSent
+              ? _spinner()
+              : Text(_cool > 0
+                  ? 'إعادة إرسال الكود بعد $_cool ثانية'
+                  : (_codeSent ? 'إعادة إرسال الكود' : 'إرسال الكود')),
+        ),
         if (_codeSent) ...[
           const SizedBox(height: 10),
           Text('تم إرسال الكود إلى $_sentTo', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w700)),

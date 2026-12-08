@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
 import '../services/api_functions.dart';
 
@@ -27,23 +26,19 @@ Future<bool> ensureIdentityVerified(BuildContext context, {String what = 'هذا
   if (verified) return true;
   if (!context.mounted) return false;
   final body = status == 'pending'
-      ? 'طلب توثيق هويتك قيد المراجعة. هتقدر تكمّل ($what) بعد اعتماده.'
+      ? 'طلب توثيق هويتك قيد المراجعة. هتقدر تكمّل ($what) بعد اعتماده من الموقع.'
       : status == 'rejected'
-          ? 'تم رفض طلب توثيق الهوية${reason.isEmpty ? '' : ' (السبب: $reason)'}. ارفع الوثائق من جديد عشان تقدر تكمّل ($what).'
-          : 'لازم توثّق هويتك الأول عشان تقدر تكمّل ($what). بيانات الهوية يراجعها فريق فهمت فقط ولا تظهر لأي مستخدم.';
-  final go = await showDialog<bool>(
+          ? 'تم رفض طلب توثيق الهوية${reason.isEmpty ? '' : ' (السبب: $reason)'}. ارفع الوثائق من جديد من الموقع عشان تقدر تكمّل ($what).'
+          : 'توثيق الهوية متاح من موقع فهمت فقط، مش من التطبيق. ادخل على fahemt.online/verify-identity من المتصفح بنفس حسابك، وبعد الاعتماد ارجع كمل ($what).';
+  await showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
       icon: const Icon(Icons.badge_outlined, size: 38),
-      title: const Text('توثيق الهوية مطلوب'),
+      title: const Text('توثيق الهوية من الموقع'),
       content: Text(body, textAlign: TextAlign.center, style: const TextStyle(height: 1.7)),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقًا')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(status == 'pending' ? 'متابعة الحالة' : 'توثيق الآن')),
-      ],
+      actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
     ),
   );
-  if (go == true && context.mounted) context.push('/identity');
   return false;
 }
 
@@ -67,18 +62,14 @@ Future<bool> showIdentityRequiredIfNeeded(BuildContext context, Object e, {bool 
     } catch (_) {}
   }
   if (!need || !context.mounted) return false;
-  final go = await showDialog<bool>(
+  await showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
       icon: const Icon(Icons.badge_outlined, size: 38),
-      title: const Text('توثيق الهوية مطلوب'),
-      content: const Text('لتنفيذ هذا الإجراء تحتاج إلى توثيق هويتك أولًا. بيانات الهوية يراجعها فريق فهمت فقط ولا تظهر لأي مستخدم.', textAlign: TextAlign.center, style: TextStyle(height: 1.7)),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقًا')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('توثيق الآن')),
-      ],
+      title: const Text('توثيق الهوية من الموقع'),
+      content: const Text('لتنفيذ هذا الإجراء لازم تكون هويتك موثّقة. التوثيق بقى من موقع فهمت فقط: افتح fahemt.online/verify-identity من المتصفح بنفس حسابك، وبعد الاعتماد ارجع جرّب تاني.', textAlign: TextAlign.center, style: TextStyle(height: 1.7)),
+      actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
     ),
   );
-  if (go == true && context.mounted) context.push('/identity');
   return true;
 }
