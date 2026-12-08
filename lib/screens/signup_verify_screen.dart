@@ -10,6 +10,7 @@ import '../services/active_istifham.dart';
 import '../services/api_functions.dart';
 import '../services/otp_result.dart';
 import '../services/wa_otp_link.dart';
+import '../services/wa_verify.dart';
 import '../theme/app_theme.dart';
 
 /// بيانات نموذج التسجيل التي تُجمع قبل التوثيق. لا يُكتب أي حساب في قاعدة البيانات
@@ -219,7 +220,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         await _sendPhoneCode();
         if (_phoneError != null) return;
         final bot = _bot.isNotEmpty ? _bot : _fallbackBot;
-        link = 'https://wa.me/$bot?text=${Uri.encodeComponent('كود تحقق')}';
+        link = 'https://wa.me/$bot?text=${Uri.encodeComponent(kWaWordVerify)}';
       }
     }
     final ok = await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
