@@ -70,15 +70,15 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
           .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'inbound'});
       final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
       final bot = (r.data['bot'] ?? '').toString();
-      if (res.outcome == OtpOutcome.notConfirmed || bot.isEmpty) throw Exception('تعذر تجهيز رقم البوت. أعد المحاولة بعد دقيقة.');
+      if (res.outcome == OtpOutcome.notConfirmed) throw Exception('تعذر تجهيز الكود. أعد المحاولة بعد دقيقة.');
       _lastMode = 'inbound';
-      _bot = bot;
+      _bot = bot.isNotEmpty ? bot : '201203867635';
       _asked = true;
       _exists = r.data['exists'] == true;
       _startCooldown();
-      final uri = Uri.parse('https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}');
+      final uri = Uri.parse('https://wa.me/$_bot?text=${Uri.encodeComponent('كود التحقق')}');
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok && mounted) setState(() => _error = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم $bot يدويًا.');
+      if (!ok && mounted) setState(() => _error = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم +$_bot يدويًا.');
       if (mounted) setState(() => _info = res.message);
     } catch (e) {
       if (mounted) setState(() => _error = _msg(e));
@@ -157,14 +157,14 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
           ElevatedButton.icon(
             onPressed: (_busy || _cool > 0) ? null : _openWhatsapp,
             icon: const Icon(Icons.chat),
-            label: Text(_cool > 0 ? 'أعد المحاولة بعد $_cool ث' : 'افتح واتساب وأرسل الرسالة'),
+            label: Text(_cool > 0 ? 'أعد المحاولة بعد $_cool ث' : 'افتح واتساب وابعت كود تحقق'),
           ),
           const SizedBox(height: 8),
           TextButton(
             onPressed: (_busy || _cool > 0) ? null : _sendCode,
             child: Text(_cool > 0
                 ? 'إعادة إرسال الكود بعد $_cool ثانية'
-                : (_asked ? 'إعادة إرسال الكود على واتساب' : 'أرسل لي الكود على واتساب مباشرة')),
+                : (_asked ? 'إعادة إرسال الكود على واتساب' : 'جرّب إرسال الكود مباشرة (ممكن ما يوصلش)')),
           ),
           if (_info != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_info!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted, height: 1.6))),
           if (_exists)

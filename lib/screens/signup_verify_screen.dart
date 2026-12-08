@@ -227,15 +227,17 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     }
   }
 
+  /// رقم البوت لو السيرفر ما رجّعوش (201203867635 هو رقم المنصة المعتمد).
+  static const String _fallbackBot = '201203867635';
+
   Future<void> _openWhatsapp() async {
-    if (_bot.isEmpty) {
-      await _sendPhoneCodeDirect();
-      return;
-    }
-    final uri = Uri.parse('https://wa.me/$_bot?text=${Uri.encodeComponent('كود التحقق')}');
+    // نتأكد إن الكود اتجهز على السيرفر (inbound) وناخد رقم البوت منه.
+    if (_phoneCool == 0 || _bot.isEmpty) await _sendPhoneCode();
+    final bot = _bot.isNotEmpty ? _bot : _fallbackBot;
+    final uri = Uri.parse('https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}');
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && mounted) {
-      setState(() => _phoneError = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم $_bot يدويًا.');
+      setState(() => _phoneError = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم +$bot يدويًا.');
     }
   }
 
@@ -433,18 +435,24 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
               buttonLabel: 'توثيق الهاتف',
               onVerify: _verifyPhone,
               onResend: _resendPhone,
-              extraAction: _phoneVerified
-                  ? null
-                  : TextButton.icon(
-                      onPressed: _sendingPhone ? null : _openWhatsapp,
-                      icon: const Icon(Icons.open_in_new, size: 18),
-                      label: const Text('افتح واتساب وأرسل كود التحقق'),
-                    ),
+              primaryAction: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                ElevatedButton.icon(
+                  onPressed: _sendingPhone ? null : _openWhatsapp,
+                  icon: const Icon(Icons.chat),
+                  label: const Text('افتح واتساب وابعت كود تحقق'),
+                  style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'هيفتحلك المحادثة مع فهمت ورسالة «كود التحقق» جاهزة. ابعتها من نفس الرقم والبوت بيرد فورًا بكود من 6 أرقام، اكتبه هنا.',
+                  style: TextStyle(color: AppColors.muted, height: 1.6, fontSize: 13),
+                ),
+              ]),
               fallbackAction: _phoneVerified
                   ? null
                   : TextButton(
                       onPressed: _sendingPhone || _phoneCool > 0 ? null : _sendPhoneCodeDirect,
-                      child: const Text('إرسال الكود على واتساب'),
+                      child: const Text('جرّب إرسال الكود مباشرة (ممكن ما يوصلش)'),
                     ),
             ),
             const SizedBox(height: 16),
@@ -563,6 +571,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
     required Future<void> Function() onResend,
     Widget? extraAction,
     Widget? fallbackAction,
+    Widget? primaryAction,
   }) {
     final enabled = !verified && !busy && controller.text.trim().length == 6;
     return Container(
@@ -587,6 +596,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         const SizedBox(height: 4),
         Text(subtitle, style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700), textDirection: TextDirection.ltr),
         const SizedBox(height: 12),
+        if (primaryAction != null && !verified) ...[primaryAction, const SizedBox(height: 12)],
         TextField(
           controller: controller,
           enabled: !verified,
