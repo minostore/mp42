@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_functions.dart';
+import '../services/otp_result.dart';
 import '../theme/app_theme.dart';
 
 /// التحقق من رقم الواتساب عند التسجيل. يرجع (عبر Navigator.pop) نص الإثبات proof عند النجاح، أو null عند الإلغاء.
@@ -36,18 +37,22 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
 
   String _msg(Object e) {
     if (e is FirebaseFunctionsException) {
-      if (e.code == 'resource-exhausted') return 'محاولات كثيرة، انتظر قليلًا ثم أعد المحاولة.';
+      if (e.code == 'resource-exhausted') {
+        final w = parseWaitSeconds(details: e.details, message: e.message);
+        return w != null ? 'محاولات كثيرة. جرّب تاني بعد $w ثانية.' : (e.message ?? 'محاولات كثيرة، انتظر قليلًا ثم أعد المحاولة.');
+      }
       return e.message ?? e.code;
     }
     return e.toString();
   }
 
-  /// السيرفر بيسمح بإرسال كود جديد كل 30 ثانية (10 مرات في الساعة).
-  static const int _resendGap = 30;
+  /// السيرفر بيفرض 60 ثانية بين الإرسالات.
+  static const int _resendGap = kOtpResendSeconds;
+  String _lastMode = 'inbound';
 
-  void _startCooldown() {
+  void _startCooldown([int? seconds]) {
     _timer?.cancel();
-    setState(() => _cool = _resendGap);
+    setState(() => _cool = seconds ?? _resendGap);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) { t.cancel(); return; }
       setState(() => _cool = _cool > 0 ? _cool - 1 : 0);
@@ -63,18 +68,21 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
       final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('sendWhatsappOtp')
           .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'inbound'});
+      final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
       final bot = (r.data['bot'] ?? '').toString();
-      if (bot.isEmpty) throw Exception('تعذر تجهيز رقم البوت');
-      _bot = bot;
+      if (res.outcome == OtpOutcome.notConfirmed) throw Exception('تعذر تجهيز الكود. أعد المحاولة بعد دقيقة.');
+      _lastMode = 'inbound';
+      _bot = bot.isNotEmpty ? bot : '201203867635';
       _asked = true;
       _exists = r.data['exists'] == true;
       _startCooldown();
-      final uri = Uri.parse('https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}');
+      final uri = Uri.parse('https://wa.me/$_bot?text=${Uri.encodeComponent('كود التحقق')}');
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok && mounted) setState(() => _error = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم $bot يدويًا.');
-      if (mounted) setState(() => _info = 'أرسل الرسالة في واتساب، سيرد عليك البوت بكود من 6 أرقام. ارجع هنا واكتبه.');
+      if (!ok && mounted) setState(() => _error = 'تعذر فتح واتساب. أرسل «كود التحقق» إلى الرقم +$_bot يدويًا.');
+      if (mounted) setState(() => _info = res.message);
     } catch (e) {
       if (mounted) setState(() => _error = _msg(e));
+      _syncWait(e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -88,14 +96,28 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
       final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('sendWhatsappOtp')
           .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'send'});
-      _asked = true;
+      final res = interpretOtpSend(Map<String, dynamic>.from(r.data), kind: OtpKind.whatsapp);
+      _lastMode = 'send';
       _exists = r.data['exists'] == true;
-      _startCooldown();
-      if (mounted) setState(() => _info = 'أرسلنا كودًا من 6 أرقام إلى واتساب. اكتبه هنا.');
+      if (res.confirmed) {
+        _asked = true;
+        _startCooldown();
+        if (mounted) setState(() => _info = res.message);
+      } else if (mounted) {
+        setState(() { _info = null; _error = res.message; });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = '${_msg(e)}\nجرّب زر «افتح واتساب وأرسل الرسالة».');
+      _syncWait(e);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _syncWait(Object e) {
+    if (e is FirebaseFunctionsException && e.code == 'resource-exhausted') {
+      final w = parseWaitSeconds(details: e.details, message: e.message);
+      if (w != null && w > 0 && mounted) _startCooldown(w);
     }
   }
 
@@ -135,14 +157,14 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
           ElevatedButton.icon(
             onPressed: (_busy || _cool > 0) ? null : _openWhatsapp,
             icon: const Icon(Icons.chat),
-            label: Text(_cool > 0 ? 'أعد المحاولة بعد $_cool ث' : 'افتح واتساب وأرسل الرسالة'),
+            label: Text(_cool > 0 ? 'أعد المحاولة بعد $_cool ث' : 'افتح واتساب وابعت كود تحقق'),
           ),
           const SizedBox(height: 8),
           TextButton(
             onPressed: (_busy || _cool > 0) ? null : _sendCode,
             child: Text(_cool > 0
                 ? 'إعادة إرسال الكود بعد $_cool ثانية'
-                : (_asked ? 'إعادة إرسال الكود على واتساب' : 'أرسل لي الكود على واتساب مباشرة')),
+                : (_asked ? 'إعادة إرسال الكود على واتساب' : 'جرّب إرسال الكود مباشرة (ممكن ما يوصلش)')),
           ),
           if (_info != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_info!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted, height: 1.6))),
           if (_exists)

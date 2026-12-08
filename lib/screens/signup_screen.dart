@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phone_input/phone_input_package.dart';
 
+import '../data/countries.dart';
 import '../theme/app_theme.dart';
 import 'signup_verify_screen.dart';
 
@@ -46,6 +47,15 @@ class _SignupScreenState extends State<SignupScreen> {
     final pn = _phone;
     if (pn == null || pn.nsn.isEmpty) return 'اكتب رقم الهاتف';
     if (!pn.isValid()) return 'رقم الهاتف غير صحيح';
+    // نفس قواعد السيرفر (جدول الدول): الطول والبداية بعد كود الدولة، ماتكونش أوسع منها.
+    final known = kCountries.where((c) => c.code == pn.countryCode);
+    if (known.isNotEmpty) {
+      final err = validatePhone(known.first, pn.nsn);
+      if (err != null) return err;
+    } else {
+      final total = '${pn.countryCode}${pn.nsn}'.length;
+      if (total < 11 || total > 15) return 'رقم الهاتف غير صحيح';
+    }
     if (_pass.text.length < 8) return 'كلمة المرور يجب ألا تقل عن 8 أحرف';
     if (_pass.text != _pass2.text) return 'كلمتا المرور غير متطابقتين';
     if (_gender.isEmpty) return 'اختر الجنس';
