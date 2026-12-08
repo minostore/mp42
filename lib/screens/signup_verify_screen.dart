@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/active_istifham.dart';
 import '../services/api_functions.dart';
 import '../theme/app_theme.dart';
 
@@ -342,7 +343,11 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
         _done = true;
       });
       await Future<void>.delayed(const Duration(milliseconds: 1600));
-      if (mounted) context.go('/home');
+      if (!mounted) return;
+      // بعد إنشاء الحساب: الإشعار/الديب لينك المعلّق، وإلا الاستفهام الحالي، وإلا الرئيسية.
+      final next = await ActiveIstifham.routeAfterAuth();
+      if (!mounted) return;
+      context.go(next);
     } on FirebaseFunctionsException catch (e) {
       final msg = switch (e.code) {
         'already-exists' => 'هذا البريد مسجّل بالفعل، جرّب تسجيل الدخول',

@@ -9,9 +9,22 @@ class NotificationRouter {
   static String? routeFor(Map<String, dynamic> data) {
     String s(String key) => (data[key] ?? '').toString().trim();
 
+    // لو السيرفر بعت الرابط نفسه (joinPath / deeplink / link) بنحترمه أولًا،
+    // عشان الإشعار يفتح نفس الوجهة اللي في اللينك بالظبط.
+    for (final key in const ['joinPath', 'join_path', 'deeplink', 'deepLink', 'deep_link', 'link', 'url']) {
+      final raw = s(key);
+      if (raw.isEmpty) continue;
+      final r = routeForLink(raw);
+      if (r != null && r.isNotEmpty) return r;
+    }
+
     // جلسة استفهام / ميتنج
     final requestId = s('requestId');
-    if (requestId.isNotEmpty) return '/meeting/$requestId';
+    if (requestId.isNotEmpty) {
+      final kind = s('type').toLowerCase();
+      if (kind == 'istifham' || kind == 'request') return '/requests/$requestId';
+      return '/meeting/$requestId';
+    }
 
     // مجموعة (وجلسة مجموعة)
     final groupId = s('groupId');
@@ -37,6 +50,43 @@ class NotificationRouter {
 
     // حملات الإدارة والإشعارات العامة بدون وجهة: شاشة الإشعارات.
     return '/notifications';
+  }
+
+  /// يحوّل رابطًا (https أو fahmny://) إلى مسار داخل التطبيق.
+  /// https://www.fahemt.online/requests/<id>  |  https://www.fahemt.online/meeting/<id>
+  /// fahmny://meeting/<id>  |  fahmny://requests/<id>  |  fahmny://course/<id>  |  fahmny://group/<gid>
+  static String? routeForLink(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return null;
+
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    final segs = uri.pathSegments;
+
+    // الروابط المخصصة: fahmny://<host>/<segments...>
+    if (scheme == 'fahmny') {
+      if ((host == 'meeting' || host == 'meetings' || host == 'request' || host == 'requests' || host == 'istifham') &&
+          segs.isNotEmpty) {
+        return '/requests/${segs.first}';
+      }
+      if (host == 'course' && segs.isNotEmpty) return '/course/${segs.first}';
+      if ((host == 'group' || host == 'groups') && segs.isNotEmpty) {
+        if (segs.length >= 3 && segs[1] == 'session') return '/group/${segs.first}/session/${segs[2]}';
+        return '/group/${segs.first}';
+      }
+      return null;
+    }
+
+    // روابط الويب: /requests/<id> و /meeting/<id> يفتحون شاشة الاستفهام
+    final reqIdx = segs.indexWhere((x) => x == 'requests' || x == 'request' || x == 'istifham' || x == 'istifhams');
+    if (reqIdx != -1 && reqIdx + 1 < segs.length) return '/requests/${segs[reqIdx + 1]}';
+    final meetIdx = segs.indexWhere((x) => x == 'meeting' || x == 'meetings');
+    if (meetIdx != -1 && meetIdx + 1 < segs.length) return '/requests/${segs[meetIdx + 1]}';
+    final courseIdx = segs.indexWhere((x) => x == 'course' || x == 'courses');
+    if (courseIdx != -1 && courseIdx + 1 < segs.length) return '/course/${segs[courseIdx + 1]}';
+    return null;
   }
 
   /// فك payload إشعار flutter_local_notifications (JSON مُرمَّز).

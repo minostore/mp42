@@ -10,7 +10,9 @@ import '../theme/app_theme.dart';
 const String kWebBase = 'https://fahemt.online';
 
 Future<void> openWebPage(BuildContext context, String path, {bool inApp = true}) async {
-  final uri = Uri.parse('$kWebBase$path');
+  // app=1 يعرّف الموقع إن الفتحة جاية من التطبيق (تسجيل الدخول/الرجوع للتطبيق).
+  final base = Uri.parse('$kWebBase$path');
+  final uri = base.replace(queryParameters: <String, String>{...base.queryParameters, 'app': '1'});
   final ok = await launchUrl(uri, mode: inApp ? LaunchMode.inAppBrowserView : LaunchMode.externalApplication);
   if (!ok && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح الصفحة')));
