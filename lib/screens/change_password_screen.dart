@@ -35,6 +35,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   String? _sendError;
   /// رقم المستخدم اللي اتفتح عليه واتساب (مسار الهاتف).
   String _phoneDigits = '';
+  /// رد الخادم جه بشكل مختلف عن المتفق عليه: منأكدش النجاح ومنعرضش شاشة مكسورة.
+  bool _notConfirmed = false;
   Timer? _coolTimer;
 
   @override
@@ -103,7 +105,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
         if (mounted) setState(() => _sendError = 'مفيش رقم موبايل على حسابك. استخدم البريد الإلكتروني.');
         return;
       }
-      final r = await launchWhatsappVerify(phone: phone, purpose: 'verify', word: kWaWordPassword);
+      final r = await launchWhatsappVerify(phone: phone, purpose: 'password', word: kWaWordPassword);
       if (!mounted) return;
       if (r.launched) {
         setState(() {
@@ -156,17 +158,34 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     final err = _validateNew();
     if (err != null) { _snack(err); return; }
     final email = FirebaseAuth.instance.currentUser?.email ?? '';
-    setState(() => _loading = true);
+    setState(() { _loading = true; _notConfirmed = false; });
     try {
-      final payload = <String, dynamic>{'code': _code.text.trim(), 'newPassword': _newPass.text};
+      final Map<String, dynamic> payload;
       if (_channel == 'phone') {
-        // كود واتساب: نتحقق منه الأول (verifyWhatsappOtp) ونبعت الإثبات مع طلب تغيير كلمة المرور.
-        final v = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('verifyWhatsappOtp').call<Map<String, dynamic>>({'phone': _phoneDigits, 'code': _code.text.trim()});
-        final proof = (v.data['proof'] ?? '').toString();
-        if (proof.isEmpty) throw Exception('لم يصل إثبات التحقق من الخادم');
-        payload..['channel'] = 'phone'..['phone'] = _phoneDigits..['proof'] = proof;
+        // مسار الهاتف (العقد المتفق عليه مع web):
+        //   verifyWhatsappOtp {phone, code} → {ok, proof, phone}
+        //   confirmPasswordChangeWithCode {newPassword, channel:'phone', phone, proof}
+        final phone = _phoneDigits.isNotEmpty ? _phoneDigits : await currentUserPhoneDigits();
+        if (phone.isEmpty) throw const _NotConfirmed();
+        final v = await FirebaseFunctions.instanceFor(region: 'us-central1')
+            .httpsCallable('verifyWhatsappOtp')
+            .call<Map<String, dynamic>>({'phone': phone, 'code': _code.text.trim()});
+        final p = parseWaProof(v.data);
+        if (!p.ok) throw const _NotConfirmed();
+        payload = <String, dynamic>{
+          'newPassword': _newPass.text,
+          'channel': 'phone',
+          'phone': p.phone.isNotEmpty ? p.phone : phone,
+          'proof': p.proof,
+        };
+      } else {
+        payload = <String, dynamic>{'code': _code.text.trim(), 'newPassword': _newPass.text};
       }
-      await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('confirmPasswordChangeWithCode').call<Map<String, dynamic>>(payload);
+      final c = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('confirmPasswordChangeWithCode')
+          .call<Map<String, dynamic>>(payload);
+      // ok:false أو رد مش واضح = مش متأكدين إن كلمة المرور اتغيرت.
+      if (c.data['ok'] == false) throw const _NotConfirmed();
       // تغيير الباسورد من الخادم قد يُنهي الجلسة الحالية: ندخل بالكلمة الجديدة لنبقى مسجلين
       if (email.isNotEmpty) {
         try { await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: _newPass.text); } catch (_) {}
@@ -174,6 +193,12 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       if (!mounted) return;
       _snack('تم تغيير كلمة المرور بنجاح');
       Navigator.pop(context);
+    } on _NotConfirmed {
+      if (!mounted) return;
+      setState(() => _notConfirmed = true);
+      _snack(_channel == 'phone'
+          ? 'لم يتأكد التحقق من الرقم. جرّب بالبريد الإلكتروني.'
+          : 'لم يتأكد تغيير كلمة المرور. جرّب تاني.');
     } on FirebaseFunctionsException catch (e) {
       _snack(e.message ?? 'تعذر تغيير كلمة المرور');
     } catch (e) {
@@ -181,6 +206,17 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _switchToEmail() {
+    setState(() {
+      _channel = 'email';
+      _codeSent = false;
+      _notConfirmed = false;
+      _sendError = null;
+      _sentMessage = '';
+      _code.clear();
+    });
   }
 
   Widget _newFields() => Column(children: [
@@ -233,7 +269,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             ButtonSegment(value: 'phone', icon: Icon(Icons.phone_outlined), label: Text('رقم الهاتف')),
           ],
           selected: {_channel},
-          onSelectionChanged: _loading ? null : (v) => setState(() { _channel = v.first; _codeSent = false; _sendError = null; }),
+          onSelectionChanged: _loading ? null : (v) => setState(() { _channel = v.first; _codeSent = false; _sendError = null; _notConfirmed = false; }),
         ),
         const SizedBox(height: 14),
         if (_channel == 'phone')
@@ -266,7 +302,30 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
           const SizedBox(height: 24),
           ElevatedButton(onPressed: _loading ? null : _confirmWithCode, child: _loading ? _spinner() : const Text('تأكيد وتغيير كلمة المرور')),
         ],
+        if (_notConfirmed) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(12)),
+            child: Text(
+              _channel == 'phone'
+                  ? 'لم يتأكد التحقق من رقمك. جرّب نفس الكود تاني، ولو استمرت المشكلة غيّر الطريقة للبريد الإلكتروني وكمّل من هناك.'
+                  : 'لم يتأكد تغيير كلمة المرور. جرّب تاني بعد شوية.',
+              style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w700, height: 1.6),
+            ),
+          ),
+          if (_channel == 'phone')
+            TextButton(
+              onPressed: _loading ? null : _switchToEmail,
+              child: const Text('استخدم البريد الإلكتروني'),
+            ),
+        ],
         const SizedBox(height: 8),
-        TextButton(onPressed: _loading ? null : () => setState(() { _forgot = false; _codeSent = false; }), child: const Text('رجوع، أتذكر كلمة المرور الحالية')),
+        TextButton(onPressed: _loading ? null : () => setState(() { _forgot = false; _codeSent = false; _notConfirmed = false; }), child: const Text('رجوع، أتذكر كلمة المرور الحالية')),
       ];
+}
+
+/// رد الخادم جه بشكل مختلف عن المتفق عليه: منأكدش النجاح، ومنكسرش الشاشة.
+class _NotConfirmed implements Exception {
+  const _NotConfirmed();
 }

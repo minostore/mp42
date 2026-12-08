@@ -21,6 +21,7 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
   bool _busy = false;
   bool _asked = false;
   bool _done = false;
+  bool _notConfirmed = false;
   String? _info;
   String? _error;
 
@@ -68,15 +69,23 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
   Future<void> _confirm() async {
     final code = _code.text.trim();
     if (code.length != 6) { setState(() => _error = 'اكتب الكود المكوّن من 6 أرقام'); return; }
-    setState(() { _busy = true; _error = null; });
+    setState(() { _busy = true; _error = null; _notConfirmed = false; });
     try {
       final fn = (String n) => HttpsCallable(n);
+      // العقد المتفق عليه: verifyWhatsappOtp {phone, code} → {ok, proof, phone}
+      // ثم markPhoneVerified {phone, proof} → {ok, phoneVerified:true} (بـBearer).
       final v = await fn('verifyWhatsappOtp').call<Map<String, dynamic>>({'phone': _phone, 'code': code});
-      final proof = (v.data['proof'] ?? '').toString();
-      if (proof.isEmpty) throw Exception('لم يصل إثبات التحقق من الخادم');
-      final m = await fn('markPhoneVerified').call<Map<String, dynamic>>({'phone': _phone, 'proof': proof});
-      if (m.data['ok'] == false) throw Exception('لم يتم تسجيل التوثيق على حسابك. حاول تاني.');
+      final p = parseWaProof(v.data);
+      if (!p.ok) throw const _PhoneNotConfirmed();
+      final m = await fn('markPhoneVerified').call<Map<String, dynamic>>({
+        'phone': p.phone.isNotEmpty ? p.phone : _phone,
+        'proof': p.proof,
+      });
+      // مش بنعتبره متوثق غير لو الخادم قال ok + phoneVerified.
+      if (m.data['ok'] != true || m.data['phoneVerified'] != true) throw const _PhoneNotConfirmed();
       if (mounted) setState(() { _done = true; _info = 'تم توثيق رقم الموبايل.'; });
+    } on _PhoneNotConfirmed {
+      if (mounted) setState(() { _notConfirmed = true; _error = 'لم يتأكد توثيق الرقم على حسابك.'; });
     } catch (e) {
       if (mounted) setState(() => _error = _msg(e));
     } finally {
@@ -132,7 +141,21 @@ class _VerifyPhoneScreenState extends State<VerifyPhoneScreen> {
             decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(12)),
             child: Text(_error!, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w700)),
           ),
+        if (_notConfirmed)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+              'الطريق البديل: جرّب كود جديد، ولو استمرت المشكلة كمّل بالتحقق من البريد الإلكتروني أو تواصل مع الدعم.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.muted, height: 1.6),
+            ),
+          ),
       ]),
     );
   }
+}
+
+/// رد الخادم جه بشكل مختلف عن المتفق عليه: منأكدش التوثيق، ومنكسرش الشاشة.
+class _PhoneNotConfirmed implements Exception {
+  const _PhoneNotConfirmed();
 }

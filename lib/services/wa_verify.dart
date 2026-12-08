@@ -10,8 +10,31 @@ import 'wa_otp_link.dart';
 const String kWaBotNumber = '201203867635';
 
 /// الكلمة الجاهزة في رسالة واتساب: «كود» لمسار كلمة المرور، «كود تحقق» لتوثيق الرقم.
+/// البوت بيرد على أي رسالة تبدأ بـ«كود»/code/otp، فالكلمة لوحدها كفاية كـfallback،
+/// والرابط اللي جاي من wa-otp/start فيه «كود <token>» وبيتحسب نفس الحاجة.
 const String kWaWordPassword = 'كود';
 const String kWaWordVerify = 'كود تحقق';
+
+/// نتيجة verifyWhatsappOtp بالشكل المتفق عليه: {ok, proof, phone}.
+/// لو الرد جاي بشكل مختلف (مفيش proof) بنرجّع ok=false بدل ما نكسر الشاشة،
+/// والشاشة بتعرض «لم يتأكد» + الطريق البديل (البريد).
+class WaProof {
+  final bool ok;
+  final String proof;
+  final String phone;
+  const WaProof({required this.ok, this.proof = '', this.phone = ''});
+}
+
+WaProof parseWaProof(Map<String, dynamic>? data) {
+  final m = data ?? const <String, dynamic>{};
+  final proof = (m['proof'] ?? '').toString().trim();
+  final confirmed = proof.isNotEmpty && m['ok'] != false;
+  return WaProof(
+    ok: confirmed,
+    proof: confirmed ? proof : '',
+    phone: confirmed ? normalizePhoneDigits((m['phone'] ?? '').toString()) : '',
+  );
+}
 
 class WaLaunchResult {
   final bool launched;
@@ -57,6 +80,26 @@ Future<String> currentUserPhoneDigits() async {
 
 String fallbackWaLink(String bot, String word) => 'https://wa.me/$bot?text=${Uri.encodeComponent(word)}';
 
+/// purpose المعتمد: «password» لمسار كلمة المرور، «verify» لتوثيق الرقم، «register» للتسجيل.
+/// لو السيرفر رفض «password» كأنه purpose مش مدعوم، بنجرّب «login» (زي ما web طلب).
+Future<WaOtpLink> _startOtpWithFallback({required String phone, required String purpose}) async {
+  final r = await startWaOtp(phone: phone, purpose: purpose);
+  if (r.ok || r.rateLimited) return r;
+  if (purpose == 'password' && _looksUnsupportedPurpose(r.error)) {
+    return startWaOtp(phone: phone, purpose: 'login');
+  }
+  return r;
+}
+
+bool _looksUnsupportedPurpose(String? error) {
+  final s = (error ?? '').toLowerCase();
+  if (s.isEmpty) return false;
+  return s.contains('purpose') ||
+      s.contains('unsupported') ||
+      s.contains('invalid-argument') ||
+      s.contains('غير مدعوم');
+}
+
 /// يفتح واتساب برسالة جاهزة: رابط wa-otp/start (فيه توكن) أولًا، وfallback على sendWhatsappOtp inbound
 /// ثم wa.me/<bot>?text=<word>. مفيش «إرسال كود» على الموبايل: المستخدم هو اللي يبعت الرسالة والبوت يرد.
 Future<WaLaunchResult> launchWhatsappVerify({required String phone, required String purpose, required String word}) async {
@@ -67,7 +110,7 @@ Future<WaLaunchResult> launchWhatsappVerify({required String phone, required Str
   var exp = c?.expiresInSeconds ?? 600;
   var masked = c?.masked ?? '';
   if (link.isEmpty) {
-    final r = await startWaOtp(phone: phone, purpose: purpose);
+    final r = await _startOtpWithFallback(phone: phone, purpose: purpose);
     if (r.ok) {
       link = r.link;
       exp = r.expiresInSeconds;
