@@ -9,15 +9,17 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 import '../services/firestore_service.dart';
-import '../services/video_service.dart';
 import '../services/api_functions.dart' show FirebaseFunctionsException;
 import '../services/course_extras_service.dart';
-import 'course_file_screen.dart';
+import '../services/course_gate.dart';
+import '../services/course_lessons_service.dart';
+import 'group_pdf_screen.dart';
 import '../services/download_service.dart';
 import '../services/r2_worker_service.dart';
 import '../models/lesson.dart';
 import '../theme/app_theme.dart';
 import '../services/learning_service.dart';
+import '../widgets/lesson_locked_view.dart';
 import '../widgets/moving_watermark.dart';
 
 class LessonPlayerScreen extends StatefulWidget {
@@ -33,8 +35,14 @@ class LessonPlayerScreen extends StatefulWidget {
 class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   /// ملفات PDF المرتبطة بهذا الدرس (ملزمة الدرس)
   List<CourseFileItem> _lessonFiles = const [];
+
+  /// بوابة الاختبارات النصفية: lessonId → الاختبار اللي بيمنع فتح الدرس، و[_blocker] للدرس الحالي.
+  Map<String, LessonLock> _blockedAll = const {};
+  LessonLock? _blocker;
+
+  /// دروس الكورس من السيرفر (getCourseLessons): من غير روابط فيديو، وبحالة القفل.
+  List<CourseLessonItem>? _serverLessons;
   final _firestore = FirestoreService();
-  final _videoService = VideoService();
   VideoPlayerController? _controller;
   Timer? _progressTimer;
   Timer? _urlRefreshTimer;
@@ -116,13 +124,90 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       if (i >= 0 && i + 1 < lessons.length) next = lessons[i + 1];
     } catch (_) {}
     if (!mounted) return;
-    final r = await showAskNowPrompt(context, secondLabel: 'الدرس التالي', secondEnabled: next != null, withNotNow: true);
+
+    // لو في اختبار نصفي بين الدرس ده واللي بعده: الزر بيبقى «حل الاختبار» والدرس بعده يفتح بعد النجاح.
+    LessonLock? gate;
+    if (next != null) {
+      try {
+        final blocked = await CourseGate.locks(widget.courseId);
+        gate = blocked[next.id];
+      } catch (_) {}
+    }
+    if (!mounted) return;
+
+    final r = await showAskNowPrompt(
+      context,
+      secondLabel: gate != null ? 'حل الاختبار' : 'الدرس التالي',
+      secondEnabled: next != null,
+      withNotNow: true,
+    );
     if (!mounted) return;
     if (r == 'ask') {
       context.push('/requests/new');
     } else if (r == 'second' && next != null) {
+      if (gate != null) {
+        final passed = await _openQuizAndWait(gate.quizId);
+        if (!mounted) return;
+        CourseGate.clear(widget.courseId);
+        if (!passed) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لازم تنجح في الاختبار عشان الدرس اللي بعده يفتح')));
+          return;
+        }
+      }
+      if (!mounted) return;
       context.pushReplacement('/course/${widget.courseId}/lesson/${next.id}');
     }
+  }
+
+  /// يفتح الاختبار وينتظر النتيجة (شاشة الاختبار بترجع {passed})، ويسأل السيرفر لو رجع بدون نتيجة.
+  Future<bool> _openQuizAndWait(String quizId) async {
+    final res = await context.push<Object?>('/course/${widget.courseId}/quiz/$quizId');
+    if (res is Map && res.containsKey('passed')) return res['passed'] == true;
+    try {
+      final r = await CourseExtrasService.instance.getCourseQuizzes(widget.courseId);
+      for (final q in r.items) {
+        if (q.id == quizId) return q.state.passed;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// من شاشة القفل أو من قائمة الدروس: نحل الاختبار، وبعد النجاح نفتح الدرس فورًا.
+  Future<void> _openQuizAndContinue(LessonLock quiz, {required String lessonId}) async {
+    final passed = await _openQuizAndWait(quiz.quizId);
+    if (!mounted) return;
+    CourseGate.clear(widget.courseId);
+    if (!passed) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لسه محتاج تنجح في الاختبار عشان الدرس يفتح')));
+      return;
+    }
+    if (lessonId == widget.lessonId) {
+      setState(() => _blocker = null);
+      _load();
+    } else {
+      context.pushReplacement('/course/${widget.courseId}/lesson/$lessonId');
+    }
+  }
+
+  /// فتح درس من «حلقات الكورس»: بيحترم قفل الاختبار.
+  Future<void> _openLesson(String lessonId) async {
+    final gate = _blockedAll[lessonId];
+    if (gate != null) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('الدرس مقفول'),
+          content: Text('لازم تحل اختبار «${gate.title}» وتنجح فيه الأول عشان الدرس ده يفتح.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حل الاختبار')),
+          ],
+        ),
+      );
+      if (go == true && mounted) await _openQuizAndContinue(gate, lessonId: lessonId);
+      return;
+    }
+    context.pushReplacement('/course/${widget.courseId}/lesson/$lessonId');
   }
 
   @override
@@ -200,6 +285,28 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       });
     }
 
+    // بوابة الاختبار النصفي: الدرس مقفول لحد النجاح في الاختبار اللي قبله (مفيش تشغيل ولا تحميل).
+    _blocker = null;
+    try {
+      _blockedAll = await CourseGate.locks(widget.courseId);
+    } catch (_) {
+      _blockedAll = const {};
+    }
+    try {
+      _serverLessons = await CourseLessonsService.instance.fetch(widget.courseId);
+    } catch (_) {
+      _serverLessons = null;
+    }
+    final gate = _blockedAll[widget.lessonId];
+    if (gate != null) {
+      if (!mounted) return;
+      setState(() {
+        _blocker = gate;
+        _loading = false;
+      });
+      return;
+    }
+
     // عودة من المشغل المصغّر لنفس الدرس: نسترد الـ controller الجاهز بدون تحميل.
     final adopted = PlayerService.instance.adopt(widget.courseId, widget.lessonId);
     if (adopted != null && adopted.value.isInitialized) {
@@ -227,12 +334,30 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       String videoUrl;
       DateTime? expiresAt;
       try {
-        final signed = await _videoService.getSignedVideoUrl(
+        // التشغيل من getLessonPlayback: بيرفض بـ failed-precondition لو في اختبار غير مُجتاز قبل الدرس.
+        final signed = await CourseLessonsService.instance.playback(
           courseId: widget.courseId,
           lessonId: widget.lessonId,
         );
         videoUrl = signed.url;
         expiresAt = signed.expiresAt;
+      } on FirebaseFunctionsException catch (e) {
+        if (e.code == 'failed-precondition') {
+          final lock = _blockedAll[widget.lessonId] ??
+              LessonLock(quizId: '', title: 'اختبار الكورس', passPercent: 0, remainingAttempts: null);
+          if (mounted) {
+            setState(() {
+              _blocker = lock;
+              _loading = false;
+              _error = null;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'لازم تحل الاختبار الأول عشان الدرس يفتح')));
+          }
+          return;
+        }
+        final fallback = await _r2FallbackUrl();
+        if (fallback == null) rethrow;
+        videoUrl = fallback;
       } catch (e) {
         // الخادم رفض أو غير متاح: نقرأ من Cloudflare R2 مباشرة، فقط إذا كان الحساب مشتريًا
         // للكورس (من Firestore) أو الدرس معاينة مجانية.
@@ -425,7 +550,11 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
       final r = await CourseExtrasService.instance.getCourseQuizzes(widget.courseId);
       for (final q in r.items) {
         if (q.placement != 'final' && !q.state.passed) {
-          if (mounted) context.push('/course/${widget.courseId}/quiz/${q.id}');
+          if (!mounted) return;
+          final passed = await _openQuizAndWait(q.id);
+          if (!mounted) return;
+          CourseGate.clear(widget.courseId);
+          if (passed) _load();
           return;
         }
       }
@@ -443,7 +572,8 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
 
   void _openLessonFile(CourseFileItem f) {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => CourseFileScreen(courseId: widget.courseId, fileId: f.id, title: f.title),
+      // نفس قارئ ملفات المجموعات: قلم/تحديد/تعليق/ممحاة، والملاحظات لكل مستخدم لوحده.
+      builder: (_) => GroupPdfScreen(courseId: widget.courseId, fileId: f.id, title: f.title),
     ));
   }
 
@@ -762,6 +892,22 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
   Widget build(BuildContext context) {
     final c = _controller;
 
+    final blocker = _blocker;
+    if (blocker != null) {
+      return Scaffold(
+        backgroundColor: AppColors.ink,
+        appBar: AppBar(backgroundColor: AppColors.ink, foregroundColor: Colors.white, title: const Text('الدرس مقفول')),
+        body: SafeArea(
+          child: LessonLockedView(
+            quizTitle: blocker.title,
+            passPercent: blocker.passPercent,
+            remainingAttempts: blocker.remainingAttempts,
+            onSolve: () => _openQuizAndContinue(blocker, lessonId: widget.lessonId),
+          ),
+        ),
+      );
+    }
+
     return PopScope(
       canPop: _popping,
       onPopInvokedWithResult: (didPop, _) {
@@ -807,17 +953,31 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                   stream: _firestore.watchLessons(widget.courseId),
                   builder: (context, snap) {
                     final lessons = snap.data ?? <Lesson>[];
-                    Lesson? current;
-                    for (final lesson in lessons) {
-                      if (lesson.id == widget.lessonId) current = lesson;
+                    // دروس السيرفر (getCourseLessons) هي المصدر لو متاحة؛ Firestore احتياطي فقط.
+                    final server = _serverLessons;
+                    final entries = server != null
+                        ? [
+                            for (final s in server)
+                              (id: s.id, title: s.title, order: s.order, subtitle: '${s.durationMinutes} دقيقة'),
+                          ]
+                        : [
+                            for (final l in lessons) (id: l.id, title: l.title, order: l.order, subtitle: l.durationLabel),
+                          ];
+                    String? currentTitle;
+                    var currentOrder = 0;
+                    for (final e in entries) {
+                      if (e.id == widget.lessonId) {
+                        currentTitle = e.title;
+                        currentOrder = e.order;
+                      }
                     }
 
                     return ListView(
                       padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
                       children: [
-                        if (current != null) ...[
+                        if (currentTitle != null) ...[
                           Text(
-                            current.title,
+                            currentTitle,
                             style: const TextStyle(
                               color: AppColors.paper,
                               fontSize: 17,
@@ -826,7 +986,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'الدرس ${current.order} من ${lessons.length}',
+                            'الدرس $currentOrder من ${entries.length}',
                             style: const TextStyle(color: Color(0xFF8FA0A8), fontSize: 12),
                           ),
                           const SizedBox(height: 18),
@@ -835,7 +995,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                           'حلقات الكورس',
                           style: TextStyle(color: AppColors.paper, fontWeight: FontWeight.w700),
                         ),
-                        ...lessons.map(
+                        ...entries.map(
                           (lesson) => ListTile(
                             contentPadding: EdgeInsets.zero,
                             leading: CircleAvatar(
@@ -858,12 +1018,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> {
                               style: const TextStyle(color: AppColors.paper, fontSize: 13),
                             ),
                             subtitle: Text(
-                              lesson.durationLabel,
+                              lesson.subtitle,
                               style: const TextStyle(color: Color(0xFF8FA0A8), fontSize: 11),
                             ),
-                            onTap: () => context.pushReplacement(
-                              '/course/${widget.courseId}/lesson/${lesson.id}',
-                            ),
+                            trailing: _blockedAll.containsKey(lesson.id)
+                                ? const Icon(Icons.lock_outline, size: 16, color: Color(0xFF8FA0A8))
+                                : null,
+                            onTap: () => _openLesson(lesson.id),
                           ),
                         ),
                       ],

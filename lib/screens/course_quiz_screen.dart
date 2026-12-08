@@ -162,7 +162,8 @@ class _CourseQuizScreenState extends State<CourseQuizScreen> {
           if (!passed && remaining > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('المحاولات المتبقية: $remaining')),
           if (exhausted && lockedUntil > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('انتهت المحاولات ويُفتح الاختبار مجددًا بعد ${_fmtDate(lockedUntil)}', textAlign: TextAlign.center)),
           const SizedBox(height: 16),
-          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('رجوع')),
+          // نرجّع نتيجة النجاح للشاشة اللي فتحت الاختبار (بوابة الدرس التالي).
+          FilledButton(onPressed: () => Navigator.of(context).pop({'passed': passed, 'percent': percent}), child: const Text('رجوع')),
           if (!passed && remaining > 0 && !exhausted)
             TextButton(
               onPressed: () {

@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../services/firestore_service.dart';
 import '../services/course_extras_service.dart';
+import '../services/course_gate.dart';
 import 'quiz_grading_screen.dart';
 import '../models/course.dart';
 import '../models/lesson.dart';
@@ -32,6 +33,9 @@ class CourseDetailScreen extends StatefulWidget {
 class _CourseDetailScreenState extends State<CourseDetailScreen> {
   bool _openedInitialLesson = false;
   bool _openedPurchasedLesson = false;
+  /// بوابة الاختبارات النصفية: lessonId → الاختبار اللي بيمنع فتح الدرس.
+  Map<String, LessonLock> _blocked = const {};
+  String _blockedKey = '';
   bool _following = false;
   final FirestoreService _fs = FirestoreService();
   late Future<Course?> _courseFuture;
@@ -41,6 +45,57 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
   void initState() {
     super.initState();
     _courseFuture = _fs.getCourse(widget.courseId);
+  }
+
+  /// نحدّث خريطة الدروس المقفولة لما قائمة الدروس تتغير (مرة لكل تشكيلة).
+  void _syncBlocked(List<Lesson> lessons) {
+    final key = lessons.map((l) => '${l.id}#${l.order}').join('|');
+    if (key == _blockedKey) return;
+    _blockedKey = key;
+    CourseGate.locks(widget.courseId, lessons: lessons).then((m) {
+      if (mounted) setState(() => _blocked = m);
+    }).catchError((_) {});
+  }
+
+  Future<bool> _openQuizAndWait(String quizId) async {
+    final res = await context.push<Object?>('/course/${widget.courseId}/quiz/$quizId');
+    if (res is Map && res.containsKey('passed')) return res['passed'] == true;
+    try {
+      final r = await CourseExtrasService.instance.getCourseQuizzes(widget.courseId);
+      for (final q in r.items) {
+        if (q.id == quizId) return q.state.passed;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// درس مقفول باختبار: نشرح السبب ونفتح الاختبار، وبعد النجاح نفتح الدرس فورًا.
+  Future<void> _openLockedLesson(LessonLock quiz, Lesson lesson) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('الدرس مقفول'),
+        content: Text('لازم تحل اختبار «${quiz.title}» وتنجح فيه الأول عشان الدرس ده يفتح.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حل الاختبار')),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+    final passed = await _openQuizAndWait(quiz.quizId);
+    if (!mounted) return;
+    CourseGate.clear(widget.courseId);
+    if (!passed) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لسه محتاج تنجح في الاختبار عشان الدرس يفتح')));
+      return;
+    }
+    final refreshed = await CourseGate.locks(widget.courseId, refresh: true);
+    if (!mounted) return;
+    setState(() => _blocked = refreshed);
+    if (!refreshed.containsKey(lesson.id)) {
+      context.push('/course/${widget.courseId}/lesson/${lesson.id}');
+    }
   }
 
   @override
@@ -196,14 +251,20 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                 final target = matches.isEmpty ? null : matches.first;
                                 if (target != null) {
                                   _openedInitialLesson = true;
-                                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                                    if (mounted) context.push('/course/${widget.courseId}/lesson/${target.id}');
+                                  final targetId = target.id;
+                                  WidgetsBinding.instance.addPostFrameCallback((_) async {
+                                    if (!mounted) return;
+                                    final blocked = await CourseGate.locks(widget.courseId, lessons: lessons);
+                                    if (!mounted || blocked.containsKey(targetId)) return;
+                                    context.push('/course/${widget.courseId}/lesson/$targetId');
                                   });
                                 }
                               }
+                              _syncBlocked(lessons);
                               return Column(
                                 children: lessons.map((l) {
-                                  final locked = !purchased && !l.isPreview;
+                                  final quizGate = purchased ? _blocked[l.id] : null;
+                                  final locked = (!purchased && !l.isPreview) || quizGate != null;
                                   return ListTile(
                                     contentPadding: EdgeInsets.zero,
                                     leading: CircleAvatar(
@@ -214,7 +275,9 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                     title: Text(l.title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
                                     subtitle: Text(l.durationLabel, style: const TextStyle(fontSize: 11.5)),
                                     trailing: Icon(locked ? Icons.lock_outline : Icons.play_circle_outline, size: 18, color: AppColors.muted),
-                                    onTap: locked ? null : () => context.push('/course/${widget.courseId}/lesson/${l.id}'),
+                                    onTap: quizGate != null
+                                        ? () => _openLockedLesson(quizGate, l)
+                                        : (locked ? null : () => context.push('/course/${widget.courseId}/lesson/${l.id}')),
                                   );
                                 }).toList(),
                               );

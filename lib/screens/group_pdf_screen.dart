@@ -1,10 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
+import 'package:share_plus/share_plus.dart';
+import '../services/api_functions.dart' show FirebaseFunctionsException;
+import '../services/course_annotations_service.dart';
+import '../services/course_extras_service.dart';
 import '../services/groups_service.dart';
 import '../services/screen_protection_service.dart';
 import '../theme/app_theme.dart';
@@ -46,11 +52,25 @@ class _Note {
 
 /// قارئ PDF داخل التطبيق مع: رسم/كتابة، تحديد (هايلايت)، تعليقات نصية، ممحاة، وحفظ تلقائي للمذاكرة لاحقًا.
 /// الملاحظات تُحفظ لكل مستخدم في users/{uid}/pdfNotes ولا يراها غيره، وتعود تلقائيًا عند فتح الملف مرة أخرى.
+///
+/// نفس القارئ بيخدم ملفات المجموعات وملفات الكورسات: لو [courseId] مليان بيبقى ملف كورس
+/// (رابط مؤقت من getCourseFileUrl + العلامة المائية الخادمية)، وإلا ملف مجموعة.
 class GroupPdfScreen extends StatefulWidget {
   final String groupId;
+  final String courseId;
   final String fileId;
   final String title;
-  const GroupPdfScreen({super.key, required this.groupId, required this.fileId, required this.title});
+  final bool canDownload;
+  const GroupPdfScreen({
+    super.key,
+    this.groupId = '',
+    this.courseId = '',
+    required this.fileId,
+    required this.title,
+    this.canDownload = false,
+  });
+
+  bool get isCourse => courseId.isNotEmpty;
 
   @override
   State<GroupPdfScreen> createState() => _GroupPdfScreenState();
@@ -60,7 +80,15 @@ class _GroupPdfScreenState extends State<GroupPdfScreen> {
   final _protection = ScreenProtectionService();
   PdfDocument? _doc;
   GroupMedia? _media;
+  CourseFileMedia? _courseMedia;
+  Uint8List? _bytes; // للمشاركة فقط لو canDownload
   String? _error;
+
+  /// تعليقات ملف الكورس: محفوظة على السيرفر لكل مستخدم (مشتركة مع الويب)،
+  /// ونحتفظ بكل الصفحات هنا عشان الحفظ مايضيّعش صفحة لسه ماتفتحتش.
+  final Map<int, List<_Stroke>> _courseLoaded = {};
+  Timer? _courseSaveTimer;
+  bool _courseDirty = false;
   _Tool _tool = _Tool.browse;
   Color _color = const Color(0xFFE53935);
   final List<Color> _colors = const [Color(0xFFE53935), Color(0xFF1E88E5), Color(0xFF43A047), Color(0xFFFFEB3B), Color(0xFF212121)];
@@ -95,29 +123,177 @@ class _GroupPdfScreenState extends State<GroupPdfScreen> {
 
   Future<void> _load() async {
     try {
-      final m = await GroupsService().getMedia(groupId: widget.groupId, kind: 'files', id: widget.fileId);
-      final res = await http.get(Uri.parse(m.url));
+      String url;
+      if (widget.isCourse) {
+        final m = await CourseExtrasService.instance.getCourseFileUrl(courseId: widget.courseId, fileId: widget.fileId);
+        _courseMedia = m;
+        url = m.url;
+      } else {
+        final m = await GroupsService().getMedia(groupId: widget.groupId, kind: 'files', id: widget.fileId);
+        _media = m;
+        url = m.url;
+      }
+      final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 60));
       if (res.statusCode != 200) throw Exception('download ${res.statusCode}');
       final doc = await PdfDocument.openData(Uint8List.fromList(res.bodyBytes));
-      if (!mounted) return;
-      setState(() { _media = m; _doc = doc; });
+      if (!mounted) {
+        await doc.close();
+        return;
+      }
+      setState(() {
+        _bytes = widget.canDownload ? res.bodyBytes : null;
+        _doc = doc;
+      });
+      if (widget.isCourse) await _loadCourseAnnotations();
+    } on FirebaseFunctionsException catch (e) {
+      if (mounted) setState(() => _error = e.message ?? 'تعذر فتح الملف');
     } catch (e) {
-      if (mounted) setState(() => _error = 'تعذر فتح الملف. تأكد أنك عضو في المجموعة وحاول مرة أخرى.');
+      if (mounted) {
+        setState(() => _error = widget.isCourse
+            ? 'تعذر فتح الملف. تحقق من اتصال الإنترنت وحاول مرة أخرى.'
+            : 'تعذر فتح الملف. تأكد أنك عضو في المجموعة وحاول مرة أخرى.');
+      }
+    }
+  }
+
+  /// نطاق حفظ الملاحظات: ملفات الكورس منفصلة عن ملفات المجموعات، وكلها لكل مستخدم لوحده.
+  String get _scope => widget.isCourse ? 'course_${widget.courseId}' : widget.groupId;
+
+  String get _wmText => widget.isCourse ? '' : (_media?.watermarkText ?? '');
+  String get _wmName => widget.isCourse ? (_courseMedia?.wmName ?? '') : (_media?.name ?? '');
+  String get _wmPublicId => widget.isCourse ? (_courseMedia?.wmPublicId ?? '') : (_media?.publicId ?? '');
+
+  CourseAnnotationStroke _toWire(int page, _Stroke s) => CourseAnnotationStroke(
+        page: page,
+        tool: s.highlight ? 'highlighter' : 'pen',
+        color: '#${(s.color & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
+        width: s.highlight ? 16 : 2.5,
+        points: s.points,
+      );
+
+  _Stroke _fromWire(CourseAnnotationStroke s) {
+    // عرض الويب بالبكسل على صفحة ~700px، والتطبيق بيستخدم نسبة من عرض الصفحة.
+    final ratio = (s.width / 700).clamp(0.0015, 0.06);
+    return _Stroke(_parseHex(s.color), ratio, s.tool == 'highlighter', List.of(s.points));
+  }
+
+  static int _parseHex(String hex) {
+    final v = hex.replaceAll('#', '').trim();
+    if (v.length == 6) {
+      final n = int.tryParse(v, radix: 16);
+      if (n != null) return 0xFF000000 | n;
+    }
+    return 0xFFE53935;
+  }
+
+  Future<void> _loadCourseAnnotations() async {
+    try {
+      final r = await CourseAnnotationsService.instance.load(courseId: widget.courseId, fileId: widget.fileId);
+      final byPage = <int, List<_Stroke>>{};
+      for (final st in r.strokes) {
+        byPage.putIfAbsent(st.page, () => []).add(_fromWire(st));
+      }
+      _courseLoaded
+        ..clear()
+        ..addAll(byPage);
+      if (!mounted) return;
+      setState(() {
+        for (final e in byPage.entries) {
+          final state = _states[e.key];
+          if (state != null) {
+            state.strokes
+              ..clear()
+              ..addAll(e.value);
+            state.version.value++;
+          }
+        }
+      });
+    } catch (e, st) {
+      ErrorCenter.instance.report(e, where: 'تحميل تعليقات ملف الكورس', stack: st);
+    }
+  }
+
+  void _onCourseStrokesChanged() {
+    _courseDirty = true;
+    _courseSaveTimer?.cancel();
+    _courseSaveTimer = Timer(const Duration(milliseconds: 1400), _saveCourseStrokes);
+  }
+
+  Future<void> _saveCourseStrokes() async {
+    if (!widget.isCourse || !_courseDirty) return;
+    _courseDirty = false;
+    _courseSaveTimer?.cancel();
+    if (mounted) setState(() => _saving++);
+    try {
+      final byPage = <int, List<_Stroke>>{..._courseLoaded};
+      for (final e in _states.entries) {
+        byPage[e.key] = e.value.strokes;
+      }
+      final out = <CourseAnnotationStroke>[];
+      byPage.forEach((page, list) {
+        for (final st in list) {
+          out.add(_toWire(page, st));
+        }
+      });
+      await CourseAnnotationsService.instance.save(courseId: widget.courseId, fileId: widget.fileId, strokes: out);
+    } catch (e, st) {
+      _courseDirty = true;
+      ErrorCenter.instance.report(e, where: 'حفظ تعليقات ملف الكورس', stack: st);
+    } finally {
+      if (mounted) setState(() => _saving--);
+    }
+  }
+
+  Future<void> _share() async {
+    final b = _bytes;
+    if (b == null) return;
+    try {
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/${widget.title.isEmpty ? 'file' : widget.title}.pdf');
+      await f.writeAsBytes(b, flush: true);
+      await Share.shareXFiles([XFile(f.path, mimeType: 'application/pdf')]);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذرت مشاركة الملف')));
     }
   }
 
   @override
   void dispose() {
     for (final s in _states.values) { s.flushNow(); }
+    _courseSaveTimer?.cancel();
+    if (widget.isCourse && _courseDirty) {
+      // حفظ أخير بدون انتظار (الشاشة بتتقفل).
+      _courseDirty = true;
+      _saveCourseStrokes();
+    }
     _doc?.close();
     _protection.disable();
     super.dispose();
   }
 
-  _PageState _stateFor(int page) => _states.putIfAbsent(page, () => _PageState(uid: _uid, groupId: widget.groupId, fileId: widget.fileId, page: page, onSaving: (d) { if (mounted) setState(() => _saving += d); }));
+  _PageState _stateFor(int page) => _states.putIfAbsent(page, () {
+        final state = _PageState(
+          uid: _uid,
+          scope: _scope,
+          fileId: widget.fileId,
+          page: page,
+          courseMode: widget.isCourse,
+          onCourseChanged: _onCourseStrokesChanged,
+          onSaving: (d) {
+            if (mounted) setState(() => _saving += d);
+          },
+        );
+        final pre = _courseLoaded[page];
+        if (pre != null) state.strokes.addAll(pre);
+        return state;
+      });
 
   Future<void> _saveAll() async {
     for (final s in _states.values) { await s.flushNow(); }
+    if (widget.isCourse) {
+      _courseDirty = true;
+      await _saveCourseStrokes();
+    }
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ ملاحظاتك للمذاكرة')));
   }
 
@@ -131,6 +307,8 @@ class _GroupPdfScreenState extends State<GroupPdfScreen> {
         title: Text(widget.title, overflow: TextOverflow.ellipsis),
         actions: [
           if (_saving > 0) const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+          if (widget.canDownload && _bytes != null)
+            IconButton(tooltip: 'تنزيل / مشاركة', icon: const Icon(Icons.share), onPressed: _share),
           IconButton(tooltip: 'تصغير', icon: const Icon(Icons.zoom_out), onPressed: doc == null || _zoom <= 1.0 ? null : () => _setZoom(_zoom - 0.25)),
           GestureDetector(onTap: doc == null ? null : () => _setZoom(1.0), child: Center(child: Text('${(_zoom * 100).round()}%', style: const TextStyle(fontWeight: FontWeight.w800)))),
           IconButton(tooltip: 'تكبير', icon: const Icon(Icons.zoom_in), onPressed: doc == null || _zoom >= 4.0 ? null : () => _setZoom(_zoom + 0.25)),
@@ -168,9 +346,9 @@ class _GroupPdfScreenState extends State<GroupPdfScreen> {
                               state: _stateFor(i + 1),
                               tool: _tool,
                               color: _color,
-                              watermark: _media?.watermarkText ?? '',
-                              wmName: _media?.name ?? '',
-                              wmPublicId: _media?.publicId ?? '',
+                              watermark: _wmText,
+                              wmName: _wmName,
+                              wmPublicId: _wmPublicId,
                               zoom: _zoom,
                             ),
                           ),
@@ -230,7 +408,7 @@ class _GroupPdfScreenState extends State<GroupPdfScreen> {
 
 /// حالة تعليقات صفحة واحدة + حفظ مؤجل في Firestore.
 class _PageState {
-  final String uid, groupId, fileId;
+  final String uid, scope, fileId;
   final int page;
   final void Function(int delta) onSaving;
   final List<_Stroke> strokes = [];
@@ -240,10 +418,23 @@ class _PageState {
   bool _loaded = false;
   bool _dirty = false;
 
-  _PageState({required this.uid, required this.groupId, required this.fileId, required this.page, required this.onSaving});
+  /// ملف كورس: السطور بتتحفظ على السيرفر (CourseAnnotationsService) من الشاشة،
+  /// وهنا بنحفظ الملاحظات النصية بس في Firestore.
+  final bool courseMode;
+  final VoidCallback? onCourseChanged;
+
+  _PageState({
+    required this.uid,
+    required this.scope,
+    required this.fileId,
+    required this.page,
+    required this.onSaving,
+    this.courseMode = false,
+    this.onCourseChanged,
+  });
 
   DocumentReference<Map<String, dynamic>> get _ref =>
-      FirebaseFirestore.instance.collection('users').doc(uid).collection('pdfNotes').doc('${groupId}_${fileId}_$page');
+      FirebaseFirestore.instance.collection('users').doc(uid).collection('pdfNotes').doc('${scope}_${fileId}_$page');
 
   Future<void> load() async {
     if (_loaded) return;
@@ -252,7 +443,9 @@ class _PageState {
       final snap = await _ref.get();
       final d = snap.data();
       if (d != null) {
-        strokes..clear()..addAll(((d['strokes'] as List?) ?? const []).map((e) => _Stroke.fromMap(e as Map)));
+        if (!courseMode) {
+          strokes..clear()..addAll(((d['strokes'] as List?) ?? const []).map((e) => _Stroke.fromMap(e as Map)));
+        }
         notes..clear()..addAll(((d['notes'] as List?) ?? const []).map((e) {
           final m = e as Map;
           return _Note(Offset((m['x'] as num).toDouble(), (m['y'] as num).toDouble()), (m['t'] ?? '').toString());
@@ -265,6 +458,11 @@ class _PageState {
   void changed() {
     version.value++;
     _dirty = true;
+    if (courseMode) {
+      // السطور بتروح للسيرفر عن طريق الشاشة (حفظ مشترك مع الويب).
+      onCourseChanged?.call();
+      return;
+    }
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 900), flushNow);
   }
@@ -275,12 +473,12 @@ class _PageState {
     _dirty = false;
     onSaving(1);
     try {
-      if (strokes.isEmpty && notes.isEmpty) {
+      if ((courseMode || strokes.isEmpty) && notes.isEmpty) {
         await _ref.delete();
       } else {
         await _ref.set({
-          'groupId': groupId, 'fileId': fileId, 'page': page,
-          'strokes': strokes.map((s) => s.toMap()).toList(),
+          'scope': scope, 'fileId': fileId, 'page': page,
+          if (!courseMode) 'strokes': strokes.map((s) => s.toMap()).toList(),
           'notes': notes.map((n) => {'x': n.pos.dx, 'y': n.pos.dy, 't': n.text}).toList(),
           'updatedAt': FieldValue.serverTimestamp(),
         });
