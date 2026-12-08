@@ -303,7 +303,7 @@ class _SignupVerifyScreenState extends State<SignupVerifyScreen> {
           }
         });
       }
-      if (res.confirmed) _startCooldown(phone: false);
+      if (res.confirmed) _startCooldown(phone: false, seconds: kOtpEmailSignupResendSeconds);
     } catch (e) {
       if (mounted) setState(() => _emailError = _msg(e));
       _syncWaitFromError(e, phone: false);

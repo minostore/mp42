@@ -36,4 +36,10 @@ void main() {
     expect(parseWaitSeconds(message: 'انتظر دقيقة قبل طلب كود جديد'), 60);
     expect(parseWaitSeconds(message: 'خطأ'), isNull);
   });
+  test('signup email reply from server', () {
+    final r = interpretOtpSend({'ok': true, 'exists': false, 'sentTo': 'm***@x.com', 'expiresInSeconds': 600, 'provider': 'resend'}, kind: OtpKind.signupEmail);
+    expect(r.confirmed, isTrue);
+    expect(r.message, contains('بريدك'));
+    expect(r.message, contains('10 دقائق'));
+  });
 }

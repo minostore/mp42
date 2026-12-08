@@ -49,6 +49,9 @@ class OtpSendResult {
 /// أقل فاصل بين طلبين عند السيرفر (whatsapp-otp.js: MIN_SECONDS_BETWEEN_SENDS، security.js: دقيقة).
 const int kOtpResendSeconds = 60;
 
+/// sendSignupEmailOtp: 30 ثانية بين الطلبات (10 في الساعة).
+const int kOtpEmailSignupResendSeconds = 30;
+
 String _expiryText(int? seconds) {
   if (seconds == null || seconds <= 0) return '';
   final m = (seconds / 60).round();

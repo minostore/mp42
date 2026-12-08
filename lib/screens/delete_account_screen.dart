@@ -381,7 +381,8 @@ class _DeleteConfirmScreen extends StatefulWidget {
 class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
   final _pass = TextEditingController();
   final _code = TextEditingController();
-  String _channel = 'email';
+  /// السيرفر بيدعم الإيميل بس لحذف الحساب (قناة الموبايل مش مفعّلة).
+  static const String _channel = 'email';
   bool _otpSent = false;
   bool _busy = false;
   bool _obscure = true;
@@ -567,20 +568,7 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        const Text('كود التحقق يوصلك على', style: TextStyle(fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-            label: const Text('الإيميل'),
-            selected: _channel == 'email',
-            onSelected: _busy ? null : (_) => setState(() => _channel = 'email'),
-          ),
-          ChoiceChip(
-            label: const Text('الواتساب / الموبايل'),
-            selected: _channel == 'phone',
-            onSelected: _busy ? null : (_) => setState(() => _channel = 'phone'),
-          ),
-        ]),
+        const Text('كود التحقق هيوصلك على بريدك الإلكتروني.', style: TextStyle(fontWeight: FontWeight.w800, height: 1.6)),
         const SizedBox(height: 12),
         OutlinedButton.icon(
           onPressed: (_busy || _cool > 0) ? null : _sendCode,
