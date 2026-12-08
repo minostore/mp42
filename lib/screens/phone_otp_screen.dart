@@ -21,6 +21,7 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
   String _bot = '';
   bool _busy = false;
   bool _asked = false;
+  bool _exists = false;
   String? _error;
   String? _info;
   int _cool = 0;
@@ -41,9 +42,12 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
     return e.toString();
   }
 
+  /// السيرفر بيسمح بإرسال كود جديد كل 30 ثانية (10 مرات في الساعة).
+  static const int _resendGap = 30;
+
   void _startCooldown() {
     _timer?.cancel();
-    setState(() => _cool = 60);
+    setState(() => _cool = _resendGap);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) { t.cancel(); return; }
       setState(() => _cool = _cool > 0 ? _cool - 1 : 0);
@@ -63,6 +67,7 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
       if (bot.isEmpty) throw Exception('تعذر تجهيز رقم البوت');
       _bot = bot;
       _asked = true;
+      _exists = r.data['exists'] == true;
       _startCooldown();
       final uri = Uri.parse('https://wa.me/$bot?text=${Uri.encodeComponent('كود التحقق')}');
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -80,10 +85,11 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
     if (_busy || _cool > 0) return;
     setState(() { _busy = true; _error = null; _info = null; });
     try {
-      await FirebaseFunctions.instanceFor(region: 'us-central1')
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('sendWhatsappOtp')
           .call<Map<String, dynamic>>({'phone': widget.phone, 'purpose': 'register', 'mode': 'send'});
       _asked = true;
+      _exists = r.data['exists'] == true;
       _startCooldown();
       if (mounted) setState(() => _info = 'أرسلنا كودًا من 6 أرقام إلى واتساب. اكتبه هنا.');
     } catch (e) {
@@ -132,8 +138,19 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
             label: Text(_cool > 0 ? 'أعد المحاولة بعد $_cool ث' : 'افتح واتساب وأرسل الرسالة'),
           ),
           const SizedBox(height: 8),
-          TextButton(onPressed: (_busy || _cool > 0) ? null : _sendCode, child: const Text('أرسل لي الكود على واتساب مباشرة')),
+          TextButton(
+            onPressed: (_busy || _cool > 0) ? null : _sendCode,
+            child: Text(_cool > 0
+                ? 'إعادة إرسال الكود بعد $_cool ثانية'
+                : (_asked ? 'إعادة إرسال الكود على واتساب' : 'أرسل لي الكود على واتساب مباشرة')),
+          ),
           if (_info != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_info!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.muted, height: 1.6))),
+          if (_exists)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('الرقم ده مسجّل بالفعل على فهمت. لو هو حسابك ارجع وسجّل الدخول بدل إنشاء حساب جديد.',
+                  textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFB45309), fontWeight: FontWeight.w700, height: 1.6)),
+            ),
           if (_asked) ...[
             const SizedBox(height: 14),
             TextField(

@@ -498,7 +498,8 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال عرضك بنجاح')));
-      context.pop();
+      // بعد ما المفهم يقدّم عرضه (يقبل الاستفهام) نفتح صفحة الاستفهام نفسها، مش صفحة عامة
+      context.replace('/requests/${widget.requestId}');
     } catch (e) {
       if (mounted && await showIdentityRequiredIfNeeded(context, e, deniedCounts: true)) return;
       final blocked = GenderRules.serverBlockMessage(e);

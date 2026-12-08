@@ -46,8 +46,13 @@ class AppUpdateService {
     ]);
     final fs = results[0];
     final gh = results[1];
-    if (fs != null && (gh == null || fs.mandatory || fs.versionCode >= gh.versionCode)) return fs;
-    return gh ?? fs;
+    if (fs == null) return gh;
+    if (gh == null) return fs;
+    // الأعلى رقم إصدار هو اللي يظهر؛ تحديث قديم «إجباري» في Firestore مينفعش يغطي على
+    // بناء أحدث منشور على GitHub (ده اللي كان بيخلي الأجهزة تشوف نسخة قديمة).
+    if (fs.versionCode > gh.versionCode) return fs;
+    if (fs.versionCode == gh.versionCode) return fs.mandatory ? fs : gh;
+    return gh;
   }
 
   /// الترقيم الحالي في الـ CI: versionCode = 3000 + رقم التشغيل (3067 مثلًا).
