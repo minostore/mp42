@@ -60,6 +60,30 @@ class NotificationRouter {
     // تحديث التطبيق: بوابة التحديث تظهر تلقائيًا فوق أي شاشة.
     if (s('type') == 'app_update') return null;
 
+    // خرائط حسب نوع الإشعار لما الإشعار مش حامل refId ولا رابط:
+    // كل نوع لازم يفتح الشاشة الخاصة بيه.
+    final type = s('type').toLowerCase();
+    if (type.isNotEmpty) {
+      if (type == 'app_release_pending' || type.startsWith('admin_') || type == 'campaign') {
+        return '/notifications';
+      }
+      if (type.startsWith('group_')) return '/groups';
+      if (type.startsWith('offer_')) return '/offers/mine';
+      if (type.startsWith('istifham_') || type.startsWith('request_') || type.startsWith('session_') || type.startsWith('meeting_')) {
+        return '/requests/mine';
+      }
+      if (type.startsWith('course_') || type.startsWith('lesson_') || type == 'purchase_completed') {
+        return '/home';
+      }
+      if (type == 'certificate' || type.startsWith('certificate_')) return '/certificates';
+      if (type == 'device_revoked' || type.startsWith('account_') || type.startsWith('identity_')) {
+        return '/account-security';
+      }
+      if (type.startsWith('wallet_') || type == 'deposit' || type == 'earning' || type == 'withdrawal' || type == 'refund' || type == 'payment' || type == 'commission_update') {
+        return '/wallet';
+      }
+    }
+
     // حملات الإدارة والإشعارات العامة بدون وجهة: شاشة الإشعارات.
     return '/notifications';
   }
@@ -100,6 +124,9 @@ class NotificationRouter {
     if (courseIdx != -1 && courseIdx + 1 < segs.length) return '/course/${segs[courseIdx + 1]}';
     return null;
   }
+
+  /// مسارات بتفتح على صفحة ويب داخل التطبيق، مش شاشة أصلية.
+  static bool isWebPath(String route) => route == '/wallet' || route.startsWith('/wallet/');
 
   /// فك payload إشعار flutter_local_notifications (JSON مُرمَّز).
   static Map<String, dynamic>? decodePayload(String? payload) {

@@ -5,7 +5,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
+import 'app_update_service.dart';
 import 'notification_router.dart';
 
 class NotificationService {
@@ -47,6 +49,17 @@ class NotificationService {
     _messageSub = FirebaseMessaging.onMessage.listen((message) async {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) return;
+      // إشعار «فيه تحديث جديد» ما يظهرش لو الجهاز على آخر إصدار بالفعل.
+      if ((message.data['type'] ?? '').toString() == 'app_update') {
+        final target = int.tryParse((message.data['versionCode'] ?? '').toString()) ?? 0;
+        if (target > 0) {
+          try {
+            final info = await PackageInfo.fromPlatform();
+            final current = AppUpdateService.normalizeVersionCode(int.tryParse(info.buildNumber) ?? 0);
+            if (current >= target) return;
+          } catch (_) {}
+        }
+      }
       final n = message.notification;
       final title = n?.title ?? message.data['title'] ?? '';
       final body = n?.body ?? message.data['body'] ?? '';
