@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:phone_input/phone_input_package.dart';
 
 import '../data/countries.dart';
+import '../hub/hub_common.dart';
 import '../theme/app_theme.dart';
 import 'signup_verify_screen.dart';
 
@@ -38,6 +39,22 @@ class _SignupScreenState extends State<SignupScreen> {
     }
     _phoneCtrl.dispose();
     super.dispose();
+  }
+
+  /// رابط بخط تحته يفتح صفحة الشروط أو الخصوصية على المنصة.
+  Widget _termsLink(String label, String path) {
+    return InkWell(
+      onTap: () => openWebPage(context, path),
+      child: Text(
+        label,
+        style: const TextStyle(
+          decoration: TextDecoration.underline,
+          decorationColor: AppColors.primaryDark,
+          color: AppColors.primaryDark,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
   }
 
   String? _validate() {
@@ -214,13 +231,17 @@ class _SignupScreenState extends State<SignupScreen> {
           const SizedBox(height: 12),
           TextField(controller: _pass2, obscureText: _hide, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور')),
           const SizedBox(height: 8),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            value: _terms,
-            onChanged: (v) => setState(() => _terms = v == true),
-            title: const Text('أوافق على الشروط والأحكام وسياسة الخصوصية'),
-          ),
+          Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Checkbox(value: _terms, onChanged: (v) => setState(() => _terms = v == true)),
+            Expanded(
+              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                const Text('أوافق على '),
+                _termsLink('الشروط والأحكام', '/terms'),
+                const Text(' و'),
+                _termsLink('سياسة الخصوصية', '/privacy'),
+              ]),
+            ),
+          ]),
           if (_error != null)
             Container(
               margin: const EdgeInsets.only(bottom: 12),

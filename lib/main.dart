@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'app_router.dart';
+import 'hub/hub_common.dart';
 import 'theme/app_theme.dart';
 import 'services/deep_link_service.dart';
 import 'services/screen_protection_service.dart';
@@ -104,6 +105,10 @@ class _MasarAppState extends State<MasarApp> {
             PendingRoute.set(route);
             return;
           }
+          if (NotificationRouter.isWebPath(route)) {
+            openWebPage(context, route);
+            return;
+          }
           router.push(route);
         });
       } catch (_) {}
@@ -115,6 +120,10 @@ class _MasarAppState extends State<MasarApp> {
         if (route == null || route.isEmpty) return;
         if (FirebaseAuth.instance.currentUser == null) {
           PendingRoute.set(route);
+          return;
+        }
+        if (NotificationRouter.isWebPath(route)) {
+          await openWebPage(context, route);
           return;
         }
         router.push(route);
