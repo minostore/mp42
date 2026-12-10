@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/user_profile.dart';
 import '../services/firestore_service.dart';
 import '../services/media_upload.dart';
+import '../services/support_contact.dart';
 import '../theme/app_theme.dart';
 import '../widgets/user_avatar.dart';
 
@@ -48,15 +49,21 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<void> _save() async {
     final name = _name.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('الاسم مطلوب')));
-      return;
-    }
     setState(() => _saving = true);
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) { if (mounted) setState(() => _saving = false); return; }
-      await FirestoreService().updateUserProfile(uid: user.uid, name: name);
+      // الاسم مقفول بعد توثيق الهوية: التغيير عن طريق خدمة العملاء على واتساب.
+      final snap = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
+      final verified = (snap.data()?['verificationStatus'] ?? '').toString() == 'verified';
+      if (!verified && name.isEmpty) {
+        if (mounted) setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('الاسم مطلوب')));
+        return;
+      }
+      if (!verified) {
+        await FirestoreService().updateUserProfile(uid: user.uid, name: name);
+      }
       if (_picked != null) {
         // الصورة لا تُنشر مباشرة: تُحفظ كطلب مراجعة، وتبقى الصورة الحالية/الافتراضية حتى تقبلها الإدارة
         final pendingUrl = await MediaUpload.uploadFile(kind: 'profile', file: File(_picked!.path), fileName: 'profile.jpg', contentType: 'image/jpeg');
@@ -106,6 +113,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           ),
           const SizedBox(height: 26),
           TextField(controller: _name, decoration: const InputDecoration(labelText: 'الاسم')),
+          const SizedBox(height: 6),
+          const Text(
+            'بعد توثيق الهوية، الاسم مقفول ومش بيتغير من التطبيق. التغيير عن طريق خدمة العملاء على واتساب.',
+            style: TextStyle(fontSize: 11.5, color: AppColors.muted, height: 1.6),
+          ),
+          const SizedBox(height: 6),
+          const SupportWhatsAppButton(
+            message: 'مرحبًا، عايز أغيّر الاسم في حسابي على فهمت.',
+          ),
           const SizedBox(height: 12),
           // البريد الإلكتروني: للعرض فقط. مفيش تعديل ولا حذف ومفيش أي طلب تغيير بريد.
           Container(

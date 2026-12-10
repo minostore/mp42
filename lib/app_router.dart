@@ -16,6 +16,7 @@ import 'screens/lesson_player_screen.dart';
 import 'screens/admin_dashboard_screen.dart';
 import 'screens/change_password_screen.dart';
 import 'screens/account_security_screen.dart';
+import 'screens/identity_verification_screen.dart';
 import 'screens/meeting_screen.dart';
 import 'screens/notifications_tab.dart';
 import 'screens/admin_control_center_screen.dart';
@@ -36,6 +37,7 @@ import 'screens/lecture_recordings_screen.dart';
 import 'screens/groups_tab.dart';
 import 'screens/account_tab.dart';
 import 'screens/favorites_tab.dart';
+import 'services/app_navigator.dart';
 import 'services/firebase_bootstrap.dart';
 import 'services/connectivity_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -46,6 +48,7 @@ GoRouter buildRouter() {
   final firebaseBootstrap = FirebaseBootstrap.instance;
 
   return GoRouter(
+    navigatorKey: appNavigatorKey,
     initialLocation: '/',
     refreshListenable: Listenable.merge([firebaseBootstrap.ready, ConnectivityService.instance.offline]),
     redirect: (context, state) {
@@ -171,6 +174,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/change-password', builder: (context, state) => const ChangePasswordScreen()),
       GoRoute(path: '/verify-phone', builder: (context, state) => const VerifyPhoneScreen()),
       GoRoute(path: '/account-security', builder: (context, state) => const AccountSecurityScreen()),
+      GoRoute(path: '/identity-verification', builder: (context, state) => const IdentityVerificationScreen()),
       GoRoute(
         path: '/course/:courseId/lesson/:lessonId',
         builder: (context, state) => LessonPlayerScreen(
