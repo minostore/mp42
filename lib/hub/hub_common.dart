@@ -7,7 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
 
 /// نفس دومين منصة الويب. الصفحات التي تحتاج دفع (الدفع/المحفظة) تُفتح هناك فقط.
-const String kWebBase = 'https://fahemt.online';
+const String kWebBase = 'https://www.fahemt.online';
 
 Future<void> openWebPage(BuildContext context, String path, {bool inApp = true}) async {
   // app=1 يعرّف الموقع إن الفتحة جاية من التطبيق (تسجيل الدخول/الرجوع للتطبيق).

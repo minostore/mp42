@@ -7,6 +7,7 @@ import '../models/user_profile.dart';
 import '../theme/app_theme.dart';
 import '../widgets/user_avatar.dart';
 import '../widgets/public_id_card.dart';
+import '../hub/hub_common.dart';
 import 'edit_profile_screen.dart';
 import 'instructor_dashboard_screen.dart';
 
@@ -95,7 +96,7 @@ class AccountTab extends StatelessWidget {
               const Divider(height: 1),
               ListTile(leading: const Icon(Icons.menu_book_outlined), title: const Text('كورساتي والمفضلة'), trailing: const Icon(Icons.chevron_left), onTap: () => DefaultTabController.of(context)?.animateTo(0)),
               ListTile(leading: const Icon(Icons.info_outline), title: const Text('من نحن'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _InfoPage(title: 'من نحن', body: 'Fahimt منصة تعليمية لعرض الكورسات والمحاضرات ومتابعة التعلم من خلال التطبيق والمنصة.')))),
-              ListTile(leading: const Icon(Icons.privacy_tip_outlined), title: const Text('سياسة الخصوصية'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _InfoPage(title: 'سياسة الخصوصية', body: 'نستخدم بيانات الحساب والشراء والتقدم فقط لتقديم الخدمة وحماية المحتوى وتحسين تجربة المستخدم، وفق سياسة الخصوصية المعتمدة على المنصة.')))),
+              ListTile(leading: const Icon(Icons.privacy_tip_outlined), title: const Text('سياسة الخصوصية'), subtitle: const Text('النسخة المعتمدة على المنصة'), trailing: const Icon(Icons.chevron_left), onTap: () => openWebPage(context, '/privacy')),
               ListTile(leading: const Icon(Icons.assignment_return_outlined), title: const Text('سياسة الاسترجاع'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const _InfoPage(title: 'سياسة الاسترجاع', body: 'تخضع طلبات الاسترجاع لشروط سياسة الاسترجاع المنشورة على المنصة، ويتم التعامل معها من خلال الدعم وإدارة المدفوعات.')))),
               ListTile(
                 leading: const Icon(Icons.lock_outline),
