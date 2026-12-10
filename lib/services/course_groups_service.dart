@@ -92,6 +92,16 @@ class CourseGroupsService {
     return raw.whereType<Map>().map((m) => CourseGroupOrder.fromMap(Map<String, dynamic>.from(m))).toList();
   }
 
+  /// طلب إلغاء الطلب واسترداد المبلغ: من حساب المشتري الذي دفع فقط.
+  /// دالة الاسترداد الموجودة، ومفتاحها الكورس (`purchases/{buyerUid}_{courseId}`).
+  Future<bool> requestRefund({required String courseId, String? reason}) async {
+    final d = await _call('requestCourseRefund', {
+      'courseId': courseId,
+      if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+    });
+    return d['ok'] != false;
+  }
+
   // ============================ شريحة المجموعة ============================
 
   /// { ok, state, planId, trial, legacy, storage: {...}, students: {...} }

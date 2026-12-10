@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../services/api_functions.dart';
@@ -5,6 +6,9 @@ import '../services/course_groups_service.dart';
 import '../theme/app_theme.dart';
 
 /// طلبات «عرض الصحاب» الخاصة بالمستخدم الحالي.
+///
+/// الإلغاء من حساب المشتري الذي دفع فقط، عبر دالة الاسترداد الموجودة
+/// `requestCourseRefund` بمفتاح الكورس؛ رسائل السيرفر تظهر كما هي.
 class CourseGroupOrdersScreen extends StatefulWidget {
   const CourseGroupOrdersScreen({super.key});
 
@@ -16,6 +20,7 @@ class _CourseGroupOrdersScreenState extends State<CourseGroupOrdersScreen> {
   List<CourseGroupOrder> _orders = const [];
   bool _loading = true;
   String? _error;
+  String? _busyOrderId;
 
   @override
   void initState() {
@@ -80,8 +85,66 @@ class _CourseGroupOrdersScreenState extends State<CourseGroupOrdersScreen> {
     }
   }
 
+  Future<void> _requestCancel(CourseGroupOrder o) async {
+    final c = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('طلب إلغاء الطلب واسترداد المبلغ'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('سيُغلق الطلب بالكامل ويُسترد المبلغ مرة واحدة إلى المشتري.', style: TextStyle(fontSize: 13, color: AppColors.muted)),
+          const SizedBox(height: 8),
+          TextField(controller: c, maxLines: 3, decoration: const InputDecoration(labelText: 'السبب (اختياري)')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إرسال الطلب')),
+        ],
+      ),
+    );
+    final reason = c.text.trim();
+    c.dispose();
+    if (ok != true) return;
+    setState(() => _busyOrderId = o.orderId);
+    try {
+      await CourseGroupsService.instance.requestRefund(courseId: o.courseId, reason: reason);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال طلب الاسترداد')));
+      await _load();
+    } on FirebaseFunctionsException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'تعذر إرسال الطلب')));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر إرسال الطلب')));
+      }
+    } finally {
+      if (mounted) setState(() => _busyOrderId = null);
+    }
+  }
+
+  Widget _actions(CourseGroupOrder o, String? uid) {
+    final isBuyer = uid != null && o.buyerUid.isNotEmpty && o.buyerUid == uid;
+    final closed = o.status == 'refunding' || o.status == 'refunded';
+    if (closed) return const SizedBox.shrink();
+    if (!isBuyer) {
+      return const Text('طلب الإلغاء متاح من حساب المشتري الذي دفع فقط', style: TextStyle(fontSize: 12, color: AppColors.muted));
+    }
+    final busy = _busyOrderId == o.orderId;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: OutlinedButton.icon(
+        onPressed: busy ? null : () => _requestCancel(o),
+        icon: const Icon(Icons.undo, size: 18),
+        label: Text(busy ? 'جارٍ الإرسال...' : 'طلب إلغاء الطلب واسترداد المبلغ'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
     return Scaffold(
       appBar: AppBar(title: const Text('طلبات عرض الصحاب')),
       body: _loading
@@ -113,7 +176,7 @@ class _CourseGroupOrdersScreenState extends State<CourseGroupOrdersScreen> {
                                 if (o.code.isNotEmpty) Text('الكود: ${o.code}', textDirection: TextDirection.ltr),
                                 const SizedBox(height: 4),
                                 Text('عدد الأفراد: ${o.memberCount} — المدفوع: ${_money(o.totalPrice)}'),
-                                Text('نصيب الفرد: ${_money(o.unitPrice)} — التوفير: ${_money(o.savings)}'),
+                                Text('التوفير: ${_money(o.savings)}'),
                                 const SizedBox(height: 6),
                                 Text('حالة الطلب: ${_statusLabel(o)}', style: const TextStyle(fontWeight: FontWeight.w700)),
                                 if (_activationLabel(o).isNotEmpty) Text('حالة التفعيل: ${_activationLabel(o)}', style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -122,6 +185,8 @@ class _CourseGroupOrdersScreenState extends State<CourseGroupOrdersScreen> {
                                   for (final m in o.members)
                                     Text('• ${m.name.isEmpty ? m.publicId : m.name}${m.isBuyer ? ' — المشتري' : ''}'),
                                 ],
+                                const SizedBox(height: 8),
+                                _actions(o, uid),
                               ]),
                             ),
                           );
