@@ -63,12 +63,24 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
     setState(() => _busy = true);
     try {
       await user.reauthenticateWithCredential(EmailAuthProvider.credential(email: email, password: password));
-      await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('revokeOtherSessions').call<Map<String, dynamic>>();
+      final res = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('revokeOtherSessions')
+          .call<Map<String, dynamic>>();
+      final data = Map<String, dynamic>.from(res.data);
+      if (data['revoked'] != true) {
+        _snack('لم يؤكد السيرفر إنهاء الجلسات. أعد المحاولة.');
+        return;
+      }
       _snack('تم تسجيل الخروج من كل الأجهزة التانية.');
     } on FirebaseAuthException catch (e) {
       _snack(e.message ?? 'تعذر تأكيد كلمة المرور.');
     } on FirebaseFunctionsException catch (e) {
-      _snack(e.message ?? 'تعذر إنهاء الجلسات.');
+      final msg = (e.message ?? '').trim();
+      if (msg.contains('REAUTH_REQUIRED')) {
+        _snack('انتهت صلاحية تأكيد كلمة المرور. سجّل الدخول من جديد ثم أعد المحاولة.');
+      } else {
+        _snack(msg.isEmpty ? 'تعذر إنهاء الجلسات.' : msg);
+      }
     } catch (_) {
       _snack('تعذر إنهاء الجلسات.');
     } finally {
