@@ -18,6 +18,7 @@ import 'screens/change_password_screen.dart';
 import 'screens/account_security_screen.dart';
 import 'screens/identity_verification_screen.dart';
 import 'screens/support_chat_screen.dart';
+import 'screens/edit_owner_name_screen.dart';
 import 'screens/meeting_screen.dart';
 import 'screens/notifications_tab.dart';
 import 'screens/admin_control_center_screen.dart';
@@ -177,6 +178,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/account-security', builder: (context, state) => const AccountSecurityScreen()),
       GoRoute(path: '/identity-verification', builder: (context, state) => const IdentityVerificationScreen()),
       GoRoute(path: '/support-chat', builder: (context, state) => const SupportChatScreen()),
+      GoRoute(path: '/edit-owner-name', builder: (context, state) => EditOwnerNameScreen(currentName: (state.extra as String?) ?? '')),
       GoRoute(
         path: '/course/:courseId/lesson/:lessonId',
         builder: (context, state) => LessonPlayerScreen(
