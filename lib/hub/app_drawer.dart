@@ -87,7 +87,7 @@ class AppDrawer extends StatelessWidget {
               web(Icons.info_outline, 'عن فهمت', '/about'),
               web(Icons.verified_user_outlined, 'ضمان الحقوق', '/guarantees'),
               web(Icons.gavel, 'شروط الاستخدام', '/terms'),
-              web(Icons.privacy_tip_outlined, 'سياسة الخصوصية', '/privacy-policy'),
+              web(Icons.privacy_tip_outlined, 'سياسة الخصوصية', '/privacy'),
               web(Icons.currency_exchange, 'سياسة الاسترجاع', '/refund-policy'),
               web(Icons.work_outline, 'الوظائف', '/jobs'),
               const SizedBox(height: 20),
