@@ -113,7 +113,7 @@ class _CourseGroupPurchaseScreenState extends State<CourseGroupPurchaseScreen> {
   }
 
   Future<void> _applyCode() async {
-    final code = _code.text.trim().toUpperCase();
+    final code = _code.text.trim();
     setState(() => _codeError = null);
     if (code.isEmpty) {
       setState(() => _codeError = 'اكتب كود عرض الصحاب');
@@ -165,7 +165,7 @@ class _CourseGroupPurchaseScreenState extends State<CourseGroupPurchaseScreen> {
     try {
       final v = await CourseGroupsService.instance.validateMembers(
         courseId: widget.course.id,
-        code: p.code.isEmpty ? _code.text.trim().toUpperCase() : p.code,
+        code: p.code.isEmpty ? _code.text.trim() : p.code,
         memberPublicIds: ids,
       );
       if (!mounted) return;
@@ -215,7 +215,7 @@ class _CourseGroupPurchaseScreenState extends State<CourseGroupPurchaseScreen> {
       if (pid.isEmpty) {
         final res = await CourseGroupsService.instance.purchase(
           courseId: widget.course.id,
-          code: p.code.isEmpty ? _code.text.trim().toUpperCase() : p.code,
+          code: p.code.isEmpty ? _code.text.trim() : p.code,
           memberPublicIds: _members.map((c) => c.text.trim().toLowerCase()).toList(),
           paymentMethod: _method,
           phone: _method == 'balance' ? null : _phone.text,
@@ -302,6 +302,7 @@ class _CourseGroupPurchaseScreenState extends State<CourseGroupPurchaseScreen> {
     final locked = _paymentId != null;
     if (index == 0) {
       return TextFormField(
+        key: ValueKey('buyer-${_buyerPublicId ?? ''}'),
         initialValue: _buyerPublicId ?? '',
         readOnly: true,
         decoration: InputDecoration(

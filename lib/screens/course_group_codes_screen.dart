@@ -186,7 +186,7 @@ class _CourseGroupCodesScreenState extends State<CourseGroupCodesScreen> {
                             subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               const SizedBox(height: 4),
                               Text('عدد الأفراد: ${c.memberCount} — السعر الإجمالي: ${_money(c.totalPrice)}'),
-                              Text('نصيب الفرد: ${_money(c.individualTotal / (c.memberCount == 0 ? 1 : c.memberCount))} — التوفير: ${_money(c.savings)}'),
+                              Text('التوفير: ${_money(c.savings)}'),
                               Text('مرات الاستخدام: ${c.usesCount}'),
                               if (!c.stillCheaper) const Text('سعر الكود لم يعد أقل من إجمالي الشراء الفردي بسعر الكورس الحالي', style: TextStyle(color: Color(0xFFB45309), fontSize: 12)),
                             ]),
