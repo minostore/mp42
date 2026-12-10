@@ -9,7 +9,8 @@ import '../services/identity_service.dart';
 import '../services/support_contact.dart';
 import '../theme/app_theme.dart';
 
-/// توثيق الهوية: رفع صورة البطاقة (وجه وضهر) + سيلفي، مع تعليمات تصوير واضحة قبل الرفع،
+/// توثيق الهوية: نوع الوثيقة (رقم قومي أو جواز) + رقم الوثيقة + صورة الوجه الأمامي والخلفي
+/// + سيلفي صاحب الحساب ماسك الوثيقة جنب وشه، مع تعليمات تصوير واضحة قبل الرفع،
 /// والحالة بتاعة الطلب (غير موثّق / قيد المراجعة / موثّق / مرفوض بسببه) من السيرفر.
 class IdentityVerificationScreen extends StatefulWidget {
   /// حالة جاهزة للعرض (للاختبارات/المعاينة) — لو موجودة مفيش استدعاء للسيرفر.
@@ -25,12 +26,15 @@ enum _Slot { front, back, selfie }
 class _IdentityVerificationScreenState extends State<IdentityVerificationScreen> {
   final ImagePicker _picker = ImagePicker();
   final Map<_Slot, File> _files = <_Slot, File>{};
+  final TextEditingController _docNumber = TextEditingController();
   String _docType = 'national_id';
+  List<String> _docTypes = IdentityService.docTypes;
   IdentityStatus _status = const IdentityStatus();
   bool _loading = true;
   bool _submitting = false;
   String _loadError = '';
   String _submitError = '';
+  String _docNumberError = '';
 
   bool get _canUpload => _status.status == 'none' || _status.status == 'rejected';
 
@@ -40,10 +44,24 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
     final initial = widget.initialStatus;
     if (initial != null) {
       _status = initial;
+      _applyServerDocTypes(initial);
       _loading = false;
     } else {
       _load();
     }
+  }
+
+  @override
+  void dispose() {
+    _docNumber.dispose();
+    super.dispose();
+  }
+
+  /// نوعان بس: بنعرض بس اللي السيرفر بيقبله من الاتنين (لو السيرفر لسه بيرجّع أنواع قديمة منعرضهاش).
+  void _applyServerDocTypes(IdentityStatus status) {
+    final fromServer = status.serverDocTypes.where(IdentityService.docTypes.contains).toList();
+    _docTypes = fromServer.isEmpty ? IdentityService.docTypes : fromServer;
+    if (!_docTypes.contains(_docType)) _docType = _docTypes.first;
   }
 
   Future<void> _load() async {
@@ -56,6 +74,7 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
       if (!mounted) return;
       setState(() {
         _status = s;
+        _applyServerDocTypes(s);
         _loading = false;
       });
     } on FirebaseFunctionsException catch (e) {
@@ -130,24 +149,28 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
   }
 
   Future<void> _submit() async {
+    final numberError = IdentityService.validateDocNumber(_docType, _docNumber.text);
     final missing = <String>[
-      if (_files[_Slot.front] == null) 'صورة وجه البطاقة',
-      if (_docType != 'passport' && _files[_Slot.back] == null) 'صورة ضهر البطاقة',
-      if (_files[_Slot.selfie] == null) 'صورة السيلفي',
+      if (_files[_Slot.front] == null) 'صورة الوجه الأمامي',
+      if (IdentityService.backRequired(_docType) && _files[_Slot.back] == null) 'صورة الوجه الخلفي',
+      if (_files[_Slot.selfie] == null) 'صورة السيلفي وأنت ماسك الوثيقة',
     ];
-    if (missing.isNotEmpty) {
-      _snack('ناقص: ${missing.join('، ')}.');
+    if (numberError != null) setState(() => _docNumberError = numberError);
+    if (numberError != null || missing.isNotEmpty) {
+      if (missing.isNotEmpty) _snack('ناقص: ${missing.join('، ')}.');
       return;
     }
     setState(() {
       _submitting = true;
       _submitError = '';
+      _docNumberError = '';
     });
     try {
       final status = await IdentityService.submit(
         docType: _docType,
+        docNumber: _docNumber.text,
         front: _files[_Slot.front]!,
-        back: _docType == 'passport' ? null : _files[_Slot.back],
+        back: _files[_Slot.back],
         selfie: _files[_Slot.selfie],
       );
       if (!mounted) return;
@@ -198,14 +221,20 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
                     _instructionsCard(),
                     const SizedBox(height: 14),
                     _docTypeCard(),
+                    const SizedBox(height: 12),
+                    _docNumberField(),
                     const SizedBox(height: 14),
-                    _uploadTile(_Slot.front, 'وجه البطاقة', 'الصفحة اللي فيها صورتك وبياناتك.'),
+                    _uploadTile(_Slot.front, 'الوجه الأمامي', 'الصفحة اللي فيها صورتك وبياناتك.'),
                     const SizedBox(height: 10),
-                    if (_docType != 'passport') ...[
-                      _uploadTile(_Slot.back, 'ضهر البطاقة', 'الصفحة التانية كاملة.'),
-                      const SizedBox(height: 10),
-                    ],
-                    _uploadTile(_Slot.selfie, 'صورة سيلفي', 'وجهك واضح لوحده من غير فلتر.'),
+                    _uploadTile(
+                      _Slot.back,
+                      IdentityService.backRequired(_docType) ? 'الوجه الخلفي' : 'الوجه الخلفي (اختياري)',
+                      IdentityService.backRequired(_docType)
+                          ? 'الصفحة التانية كاملة.'
+                          : 'صفحة البيانات في الجواز، لو متاحة.',
+                    ),
+                    const SizedBox(height: 10),
+                    _uploadTile(_Slot.selfie, 'سيلفي وأنت ماسك الوثيقة', 'وشك والوثيقة ظاهرين في نفس الصورة.'),
                     if (_submitError.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Text(_submitError, style: const TextStyle(color: AppColors.coral, height: 1.7)),
@@ -301,10 +330,11 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
 
   Widget _instructionsCard() {
     const items = <String>[
-      'صوّر البطاقة على سطح مستوي وإضاءة كويسة، من غير انعكاس ضوء أو ظل.',
-      'خلي الأربع حواف ظاهرة، وما تحطش صوابعك على البيانات.',
-      'صورة السيلفي: وشك واضح لوحده، من غير نضارة أو كاب، وخلفية بسيطة.',
-      'لازم الصورة تكون حقيقية وحديثة، مش صورة شاشة ولا صورة قديمة.',
+      'صوّر الوثيقة على سطح مستوي وإضاءة كويسة، من غير انعكاس ضوء أو ظل.',
+      'خلي الأربع حواف ظاهرة، وما تحطش صوابعك على البيانات أو الرقم.',
+      'اكتب رقم الوثيقة في الخانة زي ما هو مكتوب بالظبط، بدون مسافات.',
+      'السيلفي: إنت ماسك الوثيقة جنب وشك، ووشك والوثيقة واضحين في نفس الصورة.',
+      'من غير نضارة أو كاب أو فلتر، وخلفية بسيطة، وصورة حديثة مش صورة شاشة.',
     ];
     return Card(
       child: Padding(
@@ -336,7 +366,7 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
           child: DropdownButton<String>(
             value: _docType,
             isExpanded: true,
-            items: IdentityService.docTypes
+            items: _docTypes
                 .map((t) => DropdownMenuItem<String>(value: t, child: Text('نوع الوثيقة: ${IdentityService.docTypeLabels[t] ?? t}')))
                 .toList(),
             onChanged: _submitting
@@ -345,11 +375,30 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
                     if (v == null) return;
                     setState(() {
                       _docType = v;
-                      if (v == 'passport') _files.remove(_Slot.back);
+                      _docNumberError = '';
+                      if (IdentityService.backRequired(v) == false) _files.remove(_Slot.back);
                     });
                   },
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _docNumberField() {
+    return TextField(
+      controller: _docNumber,
+      enabled: !_submitting,
+      keyboardType: _docType == 'passport' ? TextInputType.text : TextInputType.number,
+      textDirection: TextDirection.ltr,
+      onChanged: (_) {
+        if (_docNumberError.isNotEmpty) setState(() => _docNumberError = '');
+      },
+      decoration: InputDecoration(
+        labelText: IdentityService.docNumberLabel(_docType),
+        hintText: IdentityService.docNumberHint(_docType),
+        errorText: _docNumberError.isEmpty ? null : _docNumberError,
+        prefixIcon: const Icon(Icons.numbers_outlined),
       ),
     );
   }
