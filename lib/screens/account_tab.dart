@@ -47,7 +47,11 @@ class AccountTab extends StatelessWidget {
                     UserAvatar(photoUrl: photoUrl, gender: profile?.gender, radius: 38),
                     const SizedBox(height: 10),
                     Text(name, style: const TextStyle(color: AppColors.paper, fontWeight: FontWeight.w800, fontSize: 17)),
-                    Text(email, style: const TextStyle(color: Color(0xFFA9BAC0), fontSize: 12.5)),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(child: Text(email, textDirection: TextDirection.ltr, style: const TextStyle(color: Color(0xFFA9BAC0), fontSize: 12.5))),
+                      const SizedBox(width: 4),
+                      const Icon(Icons.lock_outline, size: 13, color: Color(0xFFA9BAC0)),
+                    ]),
                     const PublicIdCard(margin: EdgeInsets.only(top: 12)),
                     const SizedBox(height: 16),
                     OutlinedButton.icon(
