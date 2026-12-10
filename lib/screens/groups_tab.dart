@@ -107,10 +107,9 @@ class _GroupsTabState extends State<GroupsTab> {
       if (pricing != null) {
         final p = pricing['pricing'];
         final tiers = (p is Map && p['tiers'] is List) ? p['tiers'] as List : const [];
-        final trialUsed = pricing['trialUsed'] == true;
-        final activeGroups = (pricing['activeGroups'] is num) ? (pricing['activeGroups'] as num).toInt() : 0;
         final discountPct = (pricing['nextGroupDiscountPct'] is num) ? (pricing['nextGroupDiscountPct'] as num).toInt() : 0;
-        if ((trialUsed || activeGroups > 0) && tiers.isNotEmpty) {
+        // زر اختيار الشريحة يظهر دائمًا عند إنشاء مجموعة؛ السيرفر هو المرجع في الشروط والأسعار
+        if (tiers.isNotEmpty) {
           final picked = await _pickPlan(tiers, discountPct);
           if (picked == null) return; // ألغى اختيار الشريحة
           planId = picked;

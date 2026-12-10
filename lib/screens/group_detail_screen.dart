@@ -9,8 +9,10 @@ import '../theme/app_theme.dart';
 import '../services/api_functions.dart';
 import '../services/error_center.dart';
 import '../services/course_extras_service.dart';
+import '../services/course_groups_service.dart';
 import '../hub/hub_common.dart';
 import '../widgets/group_plan_change_sheet.dart';
+import '../widgets/group_plan_usage.dart';
 import 'group_manage.dart';
 
 /// داخل المجموعة: الفيديوهات، ملفات PDF، الاختبارات، الجلسات المباشرة والمسجلة. كل شيء يُفتح داخل التطبيق.
@@ -66,6 +68,7 @@ class GroupDetailScreen extends StatelessWidget {
                 body: Column(
                   children: [
                     if (role.isOwner) _SubscriptionBanner(groupId: groupId),
+                    if (role.isOwner) GroupPlanUsageBars(groupId: groupId),
                     _LiveBanner(groupId: groupId, service: service),
                     Expanded(
                       child: TabBarView(
@@ -142,7 +145,11 @@ class _SubscriptionBanner extends StatelessWidget {
               const SizedBox(width: 6),
               const Expanded(child: Text('شريحة اشتراك المجموعة', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
               OutlinedButton(
-                onPressed: () => showGroupPlanChangeSheet(context, groupId: groupId, currentPlanId: planId, renewPlanId: renewPlanId),
+                onPressed: () async {
+                  final ok = await showGroupPlanChangeSheet(context, groupId: groupId, currentPlanId: planId, renewPlanId: renewPlanId);
+                  // بعد نجاح تغيير الشريحة نعيد قراءة المؤشرات من السيرفر
+                  if (ok == true) bumpGroupUsage();
+                },
                 child: const Text('تغيير الشريحة'),
               ),
             ]),
