@@ -8,6 +8,7 @@ import '../hub/requests_screens.dart';
 import '../models/course.dart';
 import '../services/firestore_service.dart';
 import '../widgets/course_card.dart';
+import '../widgets/notifications_bell.dart';
 import 'courses_tab.dart';
 import 'my_courses_tab.dart';
 
@@ -26,6 +27,7 @@ class CoursesHubTab extends StatelessWidget {
         appBar: AppBar(
           title: const Text('الكورسات'),
           centerTitle: true,
+          actions: const [NotificationsBell()],
           bottom: const TabBar(tabs: [Tab(text: 'كورسات أنشأتها'), Tab(text: 'كورسات اشتريتها'), Tab(text: 'جميع الكورسات')]),
         ),
         body: TabBarView(children: [
@@ -82,6 +84,7 @@ class IstifhamatHubTab extends StatelessWidget {
         appBar: AppBar(
           title: const Text('الاستفهامات'),
           centerTitle: true,
+          actions: const [NotificationsBell()],
           bottom: const TabBar(tabs: [Tab(text: 'استفهامات طرحتها'), Tab(text: 'جميع الاستفهامات')]),
         ),
         body: const TabBarView(children: [
@@ -105,6 +108,7 @@ class MufhemsHubTab extends StatelessWidget {
         appBar: AppBar(
           title: const Text('المفهمين'),
           centerTitle: true,
+          actions: const [NotificationsBell()],
           bottom: const TabBar(tabs: [Tab(text: 'المفهمين'), Tab(text: 'أعمال المفهمين')]),
         ),
         body: const TabBarView(children: [

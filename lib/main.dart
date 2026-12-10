@@ -4,7 +4,6 @@ import 'package:phone_input/phone_input_package.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'app_router.dart';
 import 'theme/app_theme.dart';
@@ -21,26 +20,12 @@ import 'services/error_center.dart';
 import 'services/storage_janitor.dart';
 
 
-Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  await FirebaseBootstrap.instance.waitUntilReady(timeout: const Duration(seconds: 10));
-  final uid = FirebaseAuth.instance.currentUser?.uid;
-  if (uid == null) return;
-  final n = message.notification;
-  await FirebaseFirestore.instance.collection('users').doc(uid).collection('notifications').doc(message.messageId ?? DateTime.now().microsecondsSinceEpoch.toString()).set({
-    'title': n?.title ?? message.data['title'] ?? '',
-    'body': n?.body ?? message.data['body'] ?? '',
-    'imageUrl': message.data['imageUrl'] ?? '',
-    'type': message.data['type'] ?? 'push',
-    'data': message.data, 'read': false, 'createdAt': FieldValue.serverTimestamp(),
-  }, SetOptions(merge: true));
-}
-
 Future<void> main() async {
   // كل خطأ غير ملتقط (Flutter / async / zone) يظهر فورًا في بطاقة حمراء بسببه والمطلوب لحله.
   await runZonedGuarded<Future<void>>(() async {
     WidgetsFlutterBinding.ensureInitialized();
     ErrorCenter.instance.install();
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+    // الإشعارات بتتكتب من السيرفر بس؛ التطبيق بيقرأها ويعرضها ومبيكتبهاش.
     // حالة الاتصال معروفة قبل أول شاشة: بدون إنترنت يفتح التطبيق على وضع الأوفلاين.
     await ConnectivityService.instance.init();
 

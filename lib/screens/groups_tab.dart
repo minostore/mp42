@@ -1,3 +1,4 @@
+import '../widgets/notifications_bell.dart';
 import '../widgets/public_id_card.dart';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -233,6 +234,7 @@ class _GroupsTabState extends State<GroupsTab> {
         appBar: AppBar(
           title: const Text('المجموعات'),
           centerTitle: true,
+          actions: const [NotificationsBell()],
           bottom: const TabBar(tabs: [Tab(text: 'مجموعات أنشأتها'), Tab(text: 'مجموعات انضممت لها')]),
         ),
         floatingActionButton: FloatingActionButton.extended(onPressed: _create, icon: const Icon(Icons.add), label: const Text('إنشاء مجموعة جديدة')),

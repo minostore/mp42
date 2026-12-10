@@ -56,15 +56,6 @@ class NotificationService {
         body.toString(),
         const NotificationDetails(android: AndroidNotificationDetails('fahimt_general', 'إشعارات فهمت', channelDescription: 'إشعارات المنصة والكورسات', importance: Importance.high, priority: Priority.high, icon: '@mipmap/ic_launcher')),
       );
-      await _db.collection('users').doc(uid).collection('notifications').doc(message.messageId ?? DateTime.now().microsecondsSinceEpoch.toString()).set({
-        'title': title,
-        'body': body,
-        'imageUrl': n?.android?.imageUrl ?? message.data['imageUrl'] ?? '',
-        'type': message.data['type'] ?? 'push',
-        'data': message.data,
-        'read': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
     });
     _tokenSub = _messaging.onTokenRefresh.listen((token) async {
       final uid = FirebaseAuth.instance.currentUser?.uid;
