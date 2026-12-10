@@ -22,6 +22,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   XFile? _picked;
   bool _saving = false;
 
+  /// بريد الحساب للعرض فقط: من ملف المستخدم، ولو فاضي من حساب الدخول.
+  String get _email {
+    final fromProfile = widget.profile.email.trim();
+    if (fromProfile.isNotEmpty) return fromProfile;
+    return FirebaseAuth.instance.currentUser?.email ?? '';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -100,10 +107,32 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           const SizedBox(height: 26),
           TextField(controller: _name, decoration: const InputDecoration(labelText: 'الاسم')),
           const SizedBox(height: 12),
-          TextFormField(
-            initialValue: widget.profile.email,
-            enabled: false,
-            decoration: const InputDecoration(labelText: 'البريد الإلكتروني'),
+          // البريد الإلكتروني: للعرض فقط. مفيش تعديل ولا حذف ومفيش أي طلب تغيير بريد.
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.paperDim,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.line),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.mail_outline, size: 18, color: AppColors.muted),
+                const SizedBox(width: 8),
+                const Text('البريد الإلكتروني', style: TextStyle(fontSize: 12, color: AppColors.muted, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                const Icon(Icons.lock_outline, size: 16, color: AppColors.muted),
+              ]),
+              const SizedBox(height: 6),
+              Text(
+                _email.isEmpty ? 'لا يوجد بريد مسجّل' : _email,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+              const SizedBox(height: 4),
+              const Text('لا يمكن تعديل البريد الإلكتروني من التطبيق.', style: TextStyle(fontSize: 11.5, color: AppColors.muted)),
+            ]),
           ),
           const SizedBox(height: 22),
           ElevatedButton(

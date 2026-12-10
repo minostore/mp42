@@ -18,6 +18,18 @@ class NotificationRouter {
       if (r != null && r.isNotEmpty) return r;
     }
 
+    // ربط مباشر بالكائن: refType + refId (زي ما بييجي في الـpush وفي مستند الإشعار)
+    final refId = s('refId');
+    final refType = s('refType').toLowerCase();
+    if (refId.isNotEmpty) {
+      if (refType == 'istifham' || refType == 'istifhams' || refType == 'request' || refType == 'requests' || refType == 'offer' || refType == 'session') {
+        return '/requests/$refId';
+      }
+      if (refType == 'course' || refType == 'courses') return '/course/$refId';
+      if (refType == 'group' || refType == 'groups') return '/group/$refId';
+      if (refType == 'certificate') return '/certificates';
+    }
+
     // جلسة استفهام / ميتنج
     final requestId = s('requestId');
     if (requestId.isNotEmpty) {

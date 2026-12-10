@@ -2,6 +2,15 @@ name: Build and Release Fahmani APK
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "إنشاء GitHub Release (أطفئها لنسخة تجريبية كـ artifact فقط)"
+        type: boolean
+        default: true
+      build_number:
+        description: "رقم البناء (اختياري — افتراضيًا آخر إصدار + 1)"
+        type: string
+        required: false
   push:
     branches:
       - main
@@ -104,6 +113,8 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Set versionCode from the last released build (survives cancelled runs)
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           # الرقم بيتحسب من آخر release منشور + 1، مش من run_number: لو تشغيل اتلغى
           # قبل النشر مبياخدش رقم، والبناء اللي بعده بياخد الرقم الصح المتوقع.
@@ -113,7 +124,13 @@ jobs:
           echo "recent release tags: $TAGS"
           export TAGS
           LAST_N=$(python3 -c "import os,re;n=[int(m.group(1)) for m in re.finditer(r'build-([0-9]+)', os.environ.get('TAGS',''))];print(max(n) if n else 0)")
-          N=$(( LAST_N + 1 ))
+          # رقم يدوي للتجربة (نسخة artifact بدون ريل): بيتخطى حساب آخر إصدار
+          if [ -n "${INPUT_BUILD_NUMBER:-}" ]; then
+            N="$INPUT_BUILD_NUMBER"
+            echo "manual build number override: $N"
+          else
+            N=$(( LAST_N + 1 ))
+          fi
           CODE=$(( 3000 + N ))
           echo "APP_BUILD_N=$N" >> "$GITHUB_ENV"
           echo "APP_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
@@ -264,6 +281,8 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
+        # نسخة التجربة (artifact فقط) بتتشغل بـ publish_release=false عشان تظهرش لكل المستخدمين كتحديث
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ env.APP_BUILD_N }}

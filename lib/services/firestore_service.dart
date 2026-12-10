@@ -376,19 +376,6 @@ class FirestoreService {
         .snapshots();
   }
 
-  Future<void> markNotificationRead(
-    String uid,
-    String notificationId,
-  ) async {
-    await _db
-        .collection('users')
-        .doc(uid)
-        .collection('notifications')
-        .doc(notificationId)
-        .update({
-      'read': true,
-    });
-  }
 
   Future<Map<String, dynamic>> getRemoteSettings() async {
     final doc = await _db.collection('settings').doc('app').get();
