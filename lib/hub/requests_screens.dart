@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../data/categories_tree.dart';
 import '../services/gender_rules.dart';
 import '../services/offer_rules.dart';
+import '../services/offers_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
@@ -16,6 +17,33 @@ import '../widgets/identity_gate.dart';
 import 'hub_common.dart';
 
 CollectionReference<Map<String, dynamic>> get _istifhams => FirebaseFirestore.instance.collection('istifhams');
+
+const Map<String, String> _offerStatusLabels = {
+  'pending': 'بانتظار القبول',
+  'accepted': 'مقبول',
+  'rejected': 'مرفوض',
+  'declined': 'مرفوض',
+  'expired': 'منتهي',
+};
+
+/// شارة حالة العرض (تظهر لصاحب الاستفهام وفي «عروضي»).
+Widget _offerBadge(String s) {
+  final label = _offerStatusLabels[s] ?? (s.isEmpty ? 'غير محدد' : s);
+  Color bg = const Color(0xFFFFF4E5);
+  Color fg = const Color(0xFFB26A00);
+  if (s == 'accepted') {
+    bg = const Color(0xFFDCFCE7);
+    fg = const Color(0xFF15803D);
+  } else if (s == 'rejected' || s == 'declined' || s == 'expired') {
+    bg = const Color(0xFFFEE2E2);
+    fg = const Color(0xFFB91C1C);
+  }
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+    child: Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 11.5)),
+  );
+}
 
 // ======================= تصفح الاستفهامات =======================
 class BrowseRequestsScreen extends StatefulWidget {
@@ -408,32 +436,6 @@ class RequestDetailScreen extends StatelessWidget {
     }
   }
 
-  static const Map<String, String> _offerStatusLabels = {
-    'pending': 'بانتظار القبول',
-    'accepted': 'مقبول',
-    'rejected': 'مرفوض',
-    'declined': 'مرفوض',
-    'expired': 'منتهي',
-  };
-
-  Widget _offerStatusBadge(String s) {
-    final label = _offerStatusLabels[s] ?? (s.isEmpty ? 'غير محدد' : s);
-    Color bg = const Color(0xFFFFF4E5);
-    Color fg = const Color(0xFFB26A00);
-    if (s == 'accepted') {
-      bg = const Color(0xFFDCFCE7);
-      fg = const Color(0xFF15803D);
-    } else if (s == 'rejected' || s == 'declined' || s == 'expired') {
-      bg = const Color(0xFFFEE2E2);
-      fg = const Color(0xFFB91C1C);
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
-      child: Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 11.5)),
-    );
-  }
-
   Widget _offerCard(BuildContext context, String offerId, Map<String, dynamic> o, {required String requestStatus}) {
     final avatar = (o['mufhemAvatar'] ?? '').toString();
     final offerStatus = (o['status'] ?? '').toString();
@@ -447,7 +449,7 @@ class RequestDetailScreen extends StatelessWidget {
             (o['mufhemId'] ?? '').toString().isEmpty ? UserAvatar(photoUrl: avatar) : UserAvatar.fromUid(o['mufhemId'].toString()),
             const SizedBox(width: 10),
             Expanded(child: InkWell(onTap: () => context.push('/mufhems/${o['mufhemId']}'), child: Text((o['mufhemName'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))),
-            _offerStatusBadge(offerStatus),
+            _offerBadge(offerStatus),
           ]),
           const SizedBox(height: 8),
           Text((o['details'] ?? '').toString(), style: const TextStyle(height: 1.6)),
@@ -559,22 +561,16 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
         _snack(reason);
         return;
       }
-      final col = _istifhams.doc(widget.requestId).collection('offers');
-      final base = {'readyAt': webDateTime(_readyAt!), 'details': _details.text.trim(), 'amount': price};
-      if (_existingId != null) {
-        await col.doc(_existingId).update(base);
-      } else {
-        await col.add({
-          'mufhemId': user.uid,
-          'mufhemName': user.displayName ?? 'مفهم',
-          'mufhemAvatar': user.photoURL ?? '',
-          ...base,
-          'status': 'pending',
-          'createdAt': DateTime.now().toIso8601String(),
-        });
-      }
+      // الكتابة كلها على السيرفر: هو اللي بيحدد الحالة والعدّاد والتاريخ،
+      // والاسم والصورة بياخدهم من حساب المفهم. مفيش كتابة مباشرة على Firestore.
+      final res = await OffersService.instance.submit(
+        requestId: widget.requestId,
+        amount: price!,
+        readyAt: webDateTime(_readyAt!),
+        details: _details.text.trim(),
+      );
       if (!mounted) return;
-      _snack('تم إرسال عرضك بنجاح');
+      _snack(res.updated ? 'تم تحديث عرضك بنجاح' : 'تم إرسال عرضك بنجاح');
       // بعد ما المفهم يقدّم عرضه (يقبل الاستفهام) نفتح صفحة الاستفهام نفسها، مش صفحة عامة
       context.replace('/requests/${widget.requestId}');
     } catch (e) {
@@ -663,7 +659,7 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                   const SizedBox(height: 16),
                   const Text('خطة الشرح الخاصة بك', style: TextStyle(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 6),
-                  TextField(controller: _details, maxLines: 6, decoration: const InputDecoration(hintText: 'اشرح كيف ستساعد المستفهم...')),
+                  TextField(controller: _details, maxLines: 6, maxLength: 1000, decoration: const InputDecoration(hintText: 'اشرح كيف ستساعد المستفهم...')),
                   const SizedBox(height: 20),
                   ElevatedButton(onPressed: _saving ? null : _submit, child: Text(_saving ? 'جارٍ الإرسال...' : (_existingId == null ? 'إرسال العرض' : 'حفظ التعديل'))),
                 ]);
@@ -759,58 +755,105 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
 }
 
 // ======================= عروضي (للمفهم) =======================
-class MyOffersScreen extends StatelessWidget {
+class MyOffersScreen extends StatefulWidget {
   const MyOffersScreen({super.key});
 
-  Future<List<(String, Map<String, dynamic>, Map<String, dynamic>)>> _load(String uid) async {
-    // نفس طريقة الويب: لا توجد قاعدة collectionGroup، فنمر على الاستفهامات الظاهرة.
-    final reqs = await _istifhams.where('status', whereIn: ['active', 'accepted', 'paid', 'completed']).limit(150).get();
-    final results = await Future.wait(reqs.docs.map((r) async {
-      final o = await r.reference.collection('offers').where('mufhemId', isEqualTo: uid).limit(1).get();
-      if (o.docs.isEmpty) return null;
-      return (r.id, r.data(), {...o.docs.first.data(), 'id': o.docs.first.id});
-    }));
-    final list = results.whereType<(String, Map<String, dynamic>, Map<String, dynamic>)>().toList()
-      ..sort((a, b) => (parseDate(b.$3['createdAt']) ?? DateTime(2000)).compareTo(parseDate(a.$3['createdAt']) ?? DateTime(2000)));
-    return list;
+  @override
+  State<MyOffersScreen> createState() => _MyOffersScreenState();
+}
+
+class _MyOffersScreenState extends State<MyOffersScreen> {
+  List<MyOffer> _offers = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await OffersService.instance.listMine();
+      if (!mounted) return;
+      setState(() {
+        _offers = list;
+        _loading = false;
+      });
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message ?? 'تعذر تحميل عروضك';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'تعذر تحميل عروضك';
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
     return Scaffold(
       appBar: AppBar(title: const Text('عروضي')),
-      body: uid == null
-          ? const EmptyHint(icon: Icons.lock_outline, text: 'سجّل الدخول أولًا')
-          : FutureBuilder(
-              future: _load(uid),
-              builder: (context, snap) {
-                if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: 'تعذر تحميل عروضك\n${snap.error}');
-                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-                final items = snap.data!;
-                if (items.isEmpty) return const EmptyHint(icon: Icons.bolt, text: 'لم تقدّم أي عروض بعد.\nتصفّح الاستفهامات وقدّم عرضك الأول');
-                return ListView.separated(
-                  padding: const EdgeInsets.all(14),
-                  itemCount: items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (_, i) {
-                    final (id, r, o) = items[i];
-                    return Card(
-                      child: ListTile(
-                        onTap: () => context.push('/requests/$id'),
-                        title: Text((r['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text('${o['details'] ?? ''}\nموعدك: ${prettyDateTime(o['readyAt'])}', maxLines: 3, overflow: TextOverflow.ellipsis),
-                        ),
-                        trailing: StatusChip((r['status'] ?? '').toString()),
-                        isThreeLine: true,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFB91C1C))),
+                    const SizedBox(height: 8),
+                    OutlinedButton(onPressed: _load, child: const Text('إعادة المحاولة')),
+                  ]),
+                )
+              : _offers.isEmpty
+                  ? const EmptyHint(icon: Icons.bolt, text: 'لم تقدّم أي عروض بعد.\nتصفّح الاستفهامات وقدّم عرضك الأول')
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.all(14),
+                        itemCount: _offers.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, i) {
+                          final o = _offers[i];
+                          return Card(
+                            child: InkWell(
+                              onTap: () => context.push('/requests/${o.requestId}'),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Row(children: [
+                                    Expanded(child: Text(o.requestTitle.isEmpty ? 'استفهام' : o.requestTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
+                                    _offerBadge(o.status),
+                                  ]),
+                                  const SizedBox(height: 6),
+                                  Text('سعر عرضك: ${moneyText(o.amount)} ج.م', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 4),
+                                  Text('موعد جاهزيتك: ${prettyDateTime(o.readyAt)}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                                  if (o.details.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(o.details, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                                  ],
+                                  const SizedBox(height: 8),
+                                  Row(children: [
+                                    const Text('حالة الاستفهام: ', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                                    StatusChip(o.requestStatus),
+                                  ]),
+                                ]),
+                              ),
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                );
-              },
-            ),
+                    ),
     );
   }
 }
