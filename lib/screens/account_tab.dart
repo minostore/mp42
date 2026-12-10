@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
 import '../services/auth_service.dart';
 import '../services/firestore_service.dart';
+import '../services/owner_profile_service.dart';
+import 'edit_owner_name_screen.dart';
 import '../models/user_profile.dart';
 import '../theme/app_theme.dart';
 import '../widgets/user_avatar.dart';
@@ -71,6 +73,8 @@ class AccountTab extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
                 child: Text('الحساب والأمان', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
               ),
+              // تعديل الاسم للمالك بس، وبيطلب كلمة المرور قبل الحفظ.
+              const _OwnerNameTile(),
               if (isMofahhem)
                 ListTile(
                   leading: const Icon(Icons.dashboard_outlined),
@@ -152,6 +156,37 @@ class AccountTab extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// مدخل «تعديل اسمي» — بيظهر للمالك بس، والدور بييجي من السيرفر (getMyAdminRole).
+class _OwnerNameTile extends StatelessWidget {
+  const _OwnerNameTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<AdminRole?>(
+      future: OwnerProfileService.myRole(),
+      builder: (context, snap) {
+        final role = snap.data;
+        if (role == null || !role.isOwner) return const SizedBox.shrink();
+        return ListTile(
+          leading: const Icon(Icons.badge_outlined),
+          title: const Text('تعديل اسمي'),
+          subtitle: const Text('متاح للمالك بعد تأكيد كلمة المرور'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () async {
+            final saved = await Navigator.push<String>(
+              context,
+              MaterialPageRoute(builder: (_) => EditOwnerNameScreen(currentName: role.fullName)),
+            );
+            if (saved != null && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث الاسم.')));
+            }
+          },
+        );
+      },
     );
   }
 }
