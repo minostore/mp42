@@ -82,6 +82,7 @@ class AppDrawer extends StatelessWidget {
               if (isMufhem) item(Icons.bolt, 'عروضي', '/offers/mine'),
               heading('المساعدة والمعلومات'),
               web(Icons.menu_book_outlined, 'الدليل الإرشادي', '/guide'),
+              item(Icons.support_agent, 'خدمة العملاء', '/support-chat'),
               web(Icons.help_outline, 'الأسئلة الشائعة', '/support'),
               web(Icons.support_agent, 'الدعم الفني', '/contact-us'),
               web(Icons.info_outline, 'عن فهمت', '/about'),

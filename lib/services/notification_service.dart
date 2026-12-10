@@ -13,11 +13,14 @@ import 'notification_router.dart';
 /// قنوات الإشعارات على أندرويد: قناة عامة للإشعارات العادية، وقناة منفصلة بصوت مختلف
 /// لتذاكر الدعم ورسايل العملاء ومراجعة الطلبات وخدمات الدعم.
 class NotificationService {
-  static const String generalChannelId = 'fahimt_general';
-  static const String supportChannelId = 'fahimt_support';
+  static const String ordersChannelId = 'orders_v1';
+  static const String supportChannelId = 'support_v1';
   static const String supportChannelName = 'إشعارات الدعم والتذاكر';
   static const String supportChannelDescription = 'تذاكر الدعم ورسايل العملاء ومراجعة الطلبات وخدمات الدعم';
+  static const String ordersChannelName = 'إشعارات الطلبات والموافقات';
+  static const String ordersChannelDescription = 'الموافقات على الطلبات والكورسات وإشعارات المنصة العامة';
   static const String supportSound = 'support_ping';
+  static const String ordersSound = 'orders_ping';
 
   /// أنواع إشعارات الدعم والمراجعة (صوت مختلف عن إشعارات الموافقة على الطلبات).
   static const Set<String> supportTypes = <String>{
@@ -29,14 +32,28 @@ class NotificationService {
 
   /// هل الإشعار من نوع الدعم/المراجعة؟ السيرفر يقدر يحددها صريح بـ data.channel = 'support'.
   static bool isSupportNotification(Map<String, dynamic> data) {
+    // السيرفر بيبعت channelId الصريح: support_v1 للدعم، orders_v1 للموافقات.
+    final channelId = (data['channelId'] ?? data['channel_id'] ?? '').toString().trim();
+    if (channelId == supportChannelId) return true;
+    if (channelId == ordersChannelId) return false;
     final channel = (data['channel'] ?? data['notifyChannel'] ?? data['notify_channel'] ?? '').toString().toLowerCase().trim();
     if (channel == 'support' || channel == 'support_chat') return true;
-    if (channel == 'general' || channel == 'default') return false;
+    if (channel == 'general' || channel == 'default' || channel == 'orders') return false;
     final type = (data['type'] ?? data['kind'] ?? '').toString().toLowerCase().trim();
     if (type.isEmpty) return false;
     if (supportTypes.contains(type)) return true;
     return type.startsWith('support') || type.startsWith('ticket');
   }
+
+  static const AndroidNotificationChannel _ordersChannel = AndroidNotificationChannel(
+    ordersChannelId,
+    ordersChannelName,
+    description: ordersChannelDescription,
+    importance: Importance.high,
+    playSound: true,
+    sound: RawResourceAndroidNotificationSound(ordersSound),
+    enableVibration: true,
+  );
 
   static const AndroidNotificationChannel _supportChannel = AndroidNotificationChannel(
     supportChannelId,
@@ -48,9 +65,46 @@ class NotificationService {
     enableVibration: true,
   );
 
-  static NotificationDetails _details({required bool support}) {
-    if (support) {
-      return const NotificationDetails(
+  /// أصوات مسموح بها بس: أي اسم تاني في data.sound يتجاهل ونرجع لصوت القناة.
+  static String? _soundFromData(Object? value) {
+    final v = (value ?? '').toString().trim();
+    if (v == supportSound || v == ordersSound) return v;
+    return null;
+  }
+
+  static AndroidNotificationCategory _categoryFromData(Object? value, {required bool support}) {
+    switch ((value ?? '').toString().toLowerCase().trim()) {
+      case 'message':
+        return AndroidNotificationCategory.message;
+      case 'email':
+        return AndroidNotificationCategory.email;
+      case 'call':
+        return AndroidNotificationCategory.call;
+      case 'reminder':
+        return AndroidNotificationCategory.reminder;
+      case 'event':
+        return AndroidNotificationCategory.event;
+      case 'progress':
+        return AndroidNotificationCategory.progress;
+      case 'status':
+        return AndroidNotificationCategory.status;
+      case 'order':
+      case 'approval':
+        return AndroidNotificationCategory.status;
+      default:
+        return support ? AndroidNotificationCategory.message : AndroidNotificationCategory.status;
+    }
+  }
+
+  static NotificationDetails _details({required bool support, Map<String, dynamic>? data}) {
+    final dataChannel = (data?['channelId'] ?? data?['channel_id'] ?? '').toString().trim();
+    final isSupport = dataChannel == supportChannelId
+        ? true
+        : (dataChannel == ordersChannelId ? false : support);
+    final dataSound = _soundFromData(data?['sound']);
+    final category = _categoryFromData(data?['category'], support: isSupport);
+    if (isSupport) {
+      return NotificationDetails(
         android: AndroidNotificationDetails(
           supportChannelId,
           supportChannelName,
@@ -59,19 +113,24 @@ class NotificationService {
           priority: Priority.high,
           icon: '@mipmap/ic_launcher',
           playSound: true,
-          sound: RawResourceAndroidNotificationSound(supportSound),
+          sound: RawResourceAndroidNotificationSound(dataSound ?? supportSound),
           enableVibration: true,
+          category: category,
         ),
       );
     }
-    return const NotificationDetails(
+    return NotificationDetails(
       android: AndroidNotificationDetails(
-        generalChannelId,
-        'إشعارات فهمت',
-        channelDescription: 'إشعارات المنصة والكورسات',
+        ordersChannelId,
+        ordersChannelName,
+        channelDescription: ordersChannelDescription,
         importance: Importance.high,
         priority: Priority.high,
         icon: '@mipmap/ic_launcher',
+        playSound: true,
+        sound: RawResourceAndroidNotificationSound(dataSound ?? ordersSound),
+        enableVibration: true,
+        category: category,
       ),
     );
   }
@@ -99,7 +158,7 @@ class NotificationService {
     );
     await _local.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
     final androidPlugin = _local.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    await androidPlugin?.createNotificationChannel(const AndroidNotificationChannel(generalChannelId, 'إشعارات فهمت', description: 'إشعارات المنصة والكورسات', importance: Importance.high));
+    await androidPlugin?.createNotificationChannel(_ordersChannel);
     await androidPlugin?.createNotificationChannel(_supportChannel);
     await _messaging.setAutoInitEnabled(true);
     final messagingSettings = await _messaging.requestPermission(alert: true, badge: true, sound: true, provisional: false);
@@ -134,7 +193,10 @@ class NotificationService {
         DateTime.now().millisecondsSinceEpoch.remainder(2147483647),
         title.toString(),
         body.toString(),
-        _details(support: isSupportNotification(Map<String, dynamic>.from(message.data))),
+        _details(
+          support: isSupportNotification(Map<String, dynamic>.from(message.data)),
+          data: Map<String, dynamic>.from(message.data),
+        ),
       );
     });
     _tokenSub = _messaging.onTokenRefresh.listen((token) async {
