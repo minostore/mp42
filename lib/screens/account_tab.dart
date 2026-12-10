@@ -87,6 +87,13 @@ class AccountTab extends StatelessWidget {
                   onTap: () => context.push('/admin-control'),
                 ),
               ListTile(
+                leading: const Icon(Icons.support_agent),
+                title: const Text('خدمة العملاء'),
+                subtitle: const Text('اسأل البوت، ولو محتاج موظف بنحوّلك بتذكرة'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () => context.push('/support-chat'),
+              ),
+              ListTile(
                 leading: const Icon(Icons.verified_user_outlined),
                 title: const Text('أمان الحساب والأجهزة'),
                 subtitle: Text(user.email ?? 'إدارة الأمان والأجهزة'),

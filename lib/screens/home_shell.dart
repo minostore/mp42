@@ -71,6 +71,13 @@ class _HomeShellState extends State<HomeShell> {
           child: tab,
         )).toList(),
       ),
+      floatingActionButton: FloatingActionButton.small(
+        heroTag: 'support-fab',
+        tooltip: 'خدمة العملاء',
+        onPressed: () => context.push('/support-chat'),
+        child: const Icon(Icons.support_agent, size: 20),
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (index) {
