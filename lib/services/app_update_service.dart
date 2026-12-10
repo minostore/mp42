@@ -67,7 +67,10 @@ class AppUpdateService {
   /// /releases/latest مش هنشوف أي بناء جديد. نقرأ قائمة الـ releases ونختار
   /// أعلى build-N فيه ملف APK، ونحسب versionCode = 3000 + N.
   static const bool kIncludePrereleases = true;
-  static const String kUniversalAsset = 'app-universal-release.apk';
+  /// الأسماء الجديدة للأصول: fahemt-<abi>-release.apk.
+  /// بنجرّب القديمة app-<abi>-release.apk كاحتياطي عشان أي إصدار قديم يفضل يلاقي التحديث.
+  static const String kUniversalAsset = 'fahemt-universal-release.apk';
+  static const String kLegacyUniversalAsset = 'app-universal-release.apk';
 
   static const _ghReleases =
       'https://api.github.com/repos/minostore/mp42/releases?per_page=15';
@@ -87,7 +90,12 @@ class AppUpdateService {
       final abis = await _abis();
       // الأفضلية لملف معمارية الجهاز (app-arm64-v8a-release.apk مثلًا)، ولو مش موجود
       // نرجع لملف universal اللي بيشتغل على كل الأجهزة.
-      final wanted = <String>[for (final a in abis) 'app-$a-release.apk', kUniversalAsset];
+      final wanted = <String>[
+        for (final a in abis) 'fahemt-$a-release.apk',
+        kUniversalAsset,
+        for (final a in abis) 'app-$a-release.apk',
+        kLegacyUniversalAsset,
+      ];
 
       Map? bestAsset;
       Map? bestRel;
