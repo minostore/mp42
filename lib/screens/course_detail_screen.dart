@@ -20,6 +20,9 @@ import '../models/lesson.dart';
 import '../models/user_profile.dart';
 import '../theme/app_theme.dart';
 import '../widgets/course_purchase_sheet.dart';
+import 'course_group_codes_screen.dart';
+import 'course_group_orders_screen.dart';
+import 'course_group_purchase_screen.dart';
 
 class CourseDetailScreen extends StatefulWidget {
   final String courseId;
@@ -285,6 +288,23 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                           ),
                           if (purchased) _CourseQuizzesSection(courseId: widget.courseId),
                           if (purchased) _CourseFilesSection(courseId: widget.courseId),
+                          if (uid != null)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                              child: Row(children: [
+                                if (isOwnCourse)
+                                  OutlinedButton.icon(
+                                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CourseGroupCodesScreen(course: course))),
+                                    icon: const Icon(Icons.local_offer_outlined, size: 18),
+                                    label: const Text('أكواد عرض الصحاب'),
+                                  ),
+                                const Spacer(),
+                                TextButton(
+                                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CourseGroupOrdersScreen())),
+                                  child: const Text('طلبات عرض الصحاب'),
+                                ),
+                              ]),
+                            ),
                           const SizedBox(height: 90),
                         ],
                       ),
@@ -302,6 +322,11 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                       child: Row(children: [
                         Text(course.price <= 0 ? 'مجاني' : '${course.price.toStringAsFixed(course.price % 1 == 0 ? 0 : 2)} جنيه', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
                         const Spacer(),
+                        OutlinedButton(
+                          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CourseGroupPurchaseScreen(course: course))),
+                          child: const Text('عرض الصحاب'),
+                        ),
+                        const SizedBox(width: 8),
                         FilledButton(
                           onPressed: () async {
                             final ok = await showCoursePurchaseSheet(context, course);
