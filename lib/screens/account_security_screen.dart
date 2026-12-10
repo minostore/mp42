@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../services/api_functions.dart';
+import '../services/support_contact.dart';
+import '../theme/app_theme.dart';
 
 /// أمان الحساب والأجهزة: البريد، الأجهزة المسجلة، تغيير كلمة المرور،
 /// وتسجيل الخروج من كل الأجهزة التانية بعد تأكيد كلمة المرور.
@@ -100,6 +102,18 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
         children: [
           Card(child: ListTile(leading: const Icon(Icons.email_outlined), title: const Text('البريد الإلكتروني'), subtitle: Text(user.email ?? ''))),
           const SizedBox(height: 12),
+          _AccountDataCard(uid: user.uid),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.badge_outlined),
+              title: const Text('توثيق الهوية'),
+              subtitle: const Text('رفع البطاقة وجه وضهر وصورة سيلفي، والمراجعة من فريق المنصة'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => context.push('/identity-verification'),
+            ),
+          ),
+          const SizedBox(height: 12),
           const Text('الأجهزة المسجلة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
           const SizedBox(height: 8),
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -146,5 +160,84 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
   static String _date(dynamic value) {
     if (value is Timestamp) return value.toDate().toLocal().toString().split('.')[0];
     return 'غير معروف';
+  }
+}
+
+/// بيانات الحساب المقفولة: الاسم ورقم الهاتف وتاريخ الميلاد (السن) للعرض فقط،
+/// وأي تغيير بيتم عن طريق خدمة العملاء على واتساب بعد التأكد من صاحب الرقم.
+class _AccountDataCard extends StatelessWidget {
+  final String uid;
+  const _AccountDataCard({required this.uid});
+
+  static String _age(String birthDate) {
+    final parts = birthDate.split('-');
+    if (parts.length < 3) return '';
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final d = int.tryParse(parts[2]);
+    if (y == null || m == null || d == null) return '';
+    final now = DateTime.now();
+    var age = now.year - y;
+    if (now.month < m || (now.month == m && now.day < d)) age--;
+    return age > 0 ? '$age سنة' : '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
+      builder: (context, snap) {
+        final data = snap.data?.data() ?? const <String, dynamic>{};
+        final name = (data['name'] ?? '').toString().trim();
+        final phone = (data['phone'] ?? '').toString().trim();
+        final birth = (data['birthDate'] ?? '').toString().trim();
+        final age = _age(birth);
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: const [
+                Icon(Icons.lock_outline, size: 18, color: AppColors.muted),
+                SizedBox(width: 8),
+                Text('بيانات الحساب', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              ]),
+              const SizedBox(height: 10),
+              _row('الاسم', name.isEmpty ? 'غير مسجل' : name),
+              _row('رقم الهاتف', phone.isEmpty ? 'غير مسجل' : phone, ltr: true),
+              _row('السن', age.isEmpty ? 'غير مسجل' : age),
+              const SizedBox(height: 10),
+              const Text(
+                'لا يمكن تغيير الاسم أو رقم الهاتف أو السن من التطبيق. التغيير عن طريق خدمة العملاء على واتساب بعد التأكد من صاحب الرقم.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.7),
+              ),
+              const SizedBox(height: 10),
+              const SupportWhatsAppButton(
+                message: 'مرحبًا، عايز أغيّر الاسم أو رقم الهاتف أو السن في حسابي على فهمت.',
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _row(String label, String value, {bool ltr = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(children: [
+        SizedBox(
+          width: 92,
+          child: Text(label, style: const TextStyle(fontSize: 12.5, color: AppColors.muted, fontWeight: FontWeight.w700)),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            textDirection: ltr ? TextDirection.ltr : null,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+          ),
+        ),
+        const Icon(Icons.lock_outline, size: 15, color: AppColors.muted),
+      ]),
+    );
   }
 }

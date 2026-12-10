@@ -25,6 +25,26 @@ class FirebaseFunctionsException implements Exception {
   String toString() => message ?? code;
 }
 
+/// بوابة التحقق: السيرفر بيرفض الخدمات الخاصة بالحساب لما رقم الهاتف أو الهوية مش موثقين.
+/// بيرجّع 'phone' أو 'identity' أو null لو الخطأ مش من البوابة.
+/// الاعتماد الأول على details.code لو السيرفر رجّعه، وإلا على رسالة السيرفر العربية.
+String? verificationGateKind(FirebaseFunctionsException e) {
+  final d = e.details;
+  if (d is Map) {
+    final c = (d['code'] ?? d['reason'] ?? d['gate'] ?? '').toString().toLowerCase();
+    if (const {'phone-required', 'phone-not-verified', 'phone-verification-required', 'phone-unverified'}.contains(c)) return 'phone';
+    if (const {'identity-required', 'identity-pending', 'identity-rejected', 'verification-required'}.contains(c)) return 'identity';
+  }
+  if (e.code != 'failed-precondition' && e.code != 'permission-denied') return null;
+  final m = (e.message ?? '').trim();
+  if (m.isEmpty) return null;
+  final aboutPhone = m.contains('رقم') && !m.contains('هوية');
+  final aboutIdentity = m.contains('هوية') || m.contains('توثيق الهوية');
+  if (aboutPhone) return 'phone';
+  if (aboutIdentity) return 'identity';
+  return null;
+}
+
 class HttpsCallableResult<T> {
   final T data;
   HttpsCallableResult(this.data);
@@ -36,6 +56,9 @@ class HttpsCallable {
 
   /// يُضبط من ErrorCenter.install(): أي خطأ تقني (له سبب/حل) يظهر فورًا للمستخدم.
   static void Function(FirebaseFunctionsException e)? onTechnicalError;
+
+  /// يُضبط من VerificationGate.install(): أي خدمة اتوقفت بسبب توثيق ناقص توجّه المستخدم للتوثيق.
+  static void Function(FirebaseFunctionsException e)? onVerificationRequired;
 
   // الدومين النهائي المعتمد للمنصة؛ لا نستخدم رابط Preview حتى لو وُجد dart-define قديم.
   static String get baseUrl => 'https://www.fahemt.online';
@@ -191,6 +214,8 @@ class HttpsCallable {
       // «unauthenticated» بدون مستخدم مسجّل (مثل لحظة تسجيل الخروج) ليس عطلًا: لا نعرضه
       final loggedOutNoise = code == 'unauthenticated' && FirebaseAuth.instance.currentUser == null;
       if (!loggedOutNoise && (cause != null || fix != null)) onTechnicalError?.call(ex);
+      // بوابة التحقق قبل أي معالجة تانية: العملية بتتوقف والمستخدم بيتوجّه للتوثيق.
+      if (!loggedOutNoise && verificationGateKind(ex) != null) onVerificationRequired?.call(ex);
       throw ex;
     }
 

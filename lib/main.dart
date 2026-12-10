@@ -19,6 +19,7 @@ import 'services/connectivity_service.dart';
 import 'services/firebase_bootstrap.dart';
 import 'services/error_center.dart';
 import 'services/storage_janitor.dart';
+import 'services/verification_gate.dart';
 
 
 Future<void> main() async {
@@ -26,6 +27,8 @@ Future<void> main() async {
   await runZonedGuarded<Future<void>>(() async {
     WidgetsFlutterBinding.ensureInitialized();
     ErrorCenter.instance.install();
+    // بوابة التحقق: أي خدمة بتتوقف لأن الرقم/الهوية مش موثقين توجّه المستخدم للتوثيق.
+    VerificationGate.install();
     // الإشعارات بتتكتب من السيرفر بس؛ التطبيق بيقرأها ويعرضها ومبيكتبهاش.
     // حالة الاتصال معروفة قبل أول شاشة: بدون إنترنت يفتح التطبيق على وضع الأوفلاين.
     await ConnectivityService.instance.init();
