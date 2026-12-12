@@ -38,6 +38,22 @@ class AppUpdateService {
   static final AppUpdateService instance = AppUpdateService._();
 
   /// يرجّع التحديث المتاح (أو null). إذا فاتك تحديث إجباري وسيط يُعامل التحديث كإجباري.
+  /// فحص يدوي من زر «تحقق من التحديث»: بيصفّر سبب الفشل ويرجّع نفس نتيجة check().
+  Future<AppUpdateInfo?> checkNow() async {
+    lastError = null;
+    return check();
+  }
+
+  /// فحص مجموعة appUpdates بس (من غير GitHub) — يُستخدم بعد جاهزية Firebase
+  /// لو الفحص الأول ما لقاش تحديث.
+  Future<AppUpdateInfo?> checkAppUpdatesOnly() async {
+    try {
+      return await _checkFirestore().timeout(const Duration(seconds: 8), onTimeout: () => null);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<AppUpdateInfo?> check() async {
     // الفحصان بالتوازي وكل واحد له مهلة: لو Firestore علّق أو فشل لا يمنع فحص GitHub.
     final results = await Future.wait<AppUpdateInfo?>([
@@ -67,6 +83,9 @@ class AppUpdateService {
   /// /releases/latest مش هنشوف أي بناء جديد. نقرأ قائمة الـ releases ونختار
   /// أعلى build-N فيه ملف APK، ونحسب versionCode = 3000 + N.
   static const bool kIncludePrereleases = true;
+
+  /// آخر سبب فشل في الفحص (بيتعرض في «تحقق من التحديث» بدل ما الفشل يضيع في اللوج).
+  static String? lastError;
   /// الأسماء الجديدة للأصول: fahemt-<abi>-release.apk.
   /// بنجرّب القديمة app-<abi>-release.apk كاحتياطي عشان أي إصدار قديم يفضل يلاقي التحديث.
   static const String kUniversalAsset = 'fahemt-universal-release.apk';
@@ -83,7 +102,10 @@ class AppUpdateService {
       final res = await http
           .get(Uri.parse(_ghReleases), headers: {'Accept': 'application/vnd.github+json'})
           .timeout(const Duration(seconds: 12));
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) {
+        lastError = 'GitHub رد ${res.statusCode}';
+        return null;
+      }
       final list = jsonDecode(res.body);
       if (list is! List) return null;
 
@@ -144,6 +166,7 @@ class AppUpdateService {
         directUrl: url,
       );
     } catch (e) {
+      lastError = 'تعذر الوصول لـGitHub: $e';
       debugPrint('AppUpdateService._checkGithub failed: $e');
       return null;
     }
