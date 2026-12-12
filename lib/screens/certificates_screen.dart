@@ -50,7 +50,15 @@ class _CertificatesScreenState extends State<CertificatesScreen> {
                   child: ListTile(
                     leading: const Icon(Icons.workspace_premium, color: Color(0xFFB8860B), size: 34),
                     title: Text(c.courseTitle, style: const TextStyle(fontWeight: FontWeight.w800)),
-                    subtitle: Text('${c.certNo}\n${_date(c.issuedAtMs)}', textDirection: TextDirection.ltr, textAlign: TextAlign.start),
+                    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      // النسبة ورقم المحاولة من السيرفر زي ما هي (الشهادات القديمة من غير اختبار: مفيش سطر).
+                      if (c.examPercent != null)
+                        Text(
+                          'النتيجة: ${c.examPercent}%${c.examAttempt != null ? ' — المحاولة رقم ${c.examAttempt}' : ''}${c.examPassPercent != null ? ' (نسبة النجاح ${c.examPassPercent}%)' : ''}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      Text('${c.certNo}\n${_date(c.issuedAtMs)}', textDirection: TextDirection.ltr, textAlign: TextAlign.start),
+                    ]),
                     isThreeLine: true,
                     trailing: const Icon(Icons.chevron_left),
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CertificateViewScreen(cert: c))),
