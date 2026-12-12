@@ -384,25 +384,11 @@ class RequestDetailScreen extends StatelessWidget {
         ]),
       );
 
-  Future<Map<String, num>> _commission() async {
-    try {
-      final r = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('getPlatformCommission').call<dynamic>();
-      final d = Map<String, dynamic>.from(r.data as Map);
-      return {'teacherPct': (d['teacherPct'] as num?) ?? 10, 'studentPct': (d['studentPct'] as num?) ?? 10};
-    } catch (_) {
-      return {'teacherPct': 10, 'studentPct': 10};
-    }
-  }
-
   String _n(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
 
   Future<void> _payOffer(BuildContext context, String offerId, Map<String, dynamic> o) async {
     final price = (o['amount'] is num) ? (o['amount'] as num) : 0;
-    final c = await _commission();
-    if (!context.mounted) return;
-    final studentPct = c['studentPct']!;
-    final fee = price * studentPct / 100;
-    final total = price + fee;
+    // مفيش أي حساب رسوم أو إجمالي في التطبيق: السيرفر بيخصم الإجمالي ويرجّعه في totalCharged.
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -410,12 +396,8 @@ class RequestDetailScreen extends StatelessWidget {
         content: price > 0
             ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('سعر الاستفهام: ${_n(price)} ج.م'),
-                const SizedBox(height: 4),
-                Text('رسوم المنصة (${_n(studentPct)}%): ${_n(fee)} ج.م'),
-                const Divider(),
-                Text('الإجمالي: ${_n(total)} ج.م', style: const TextStyle(fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
-                const Text('سيتم خصم الإجمالي من محفظتك. هل تريد المتابعة؟'),
+                const Text('تُضاف رسوم المنصة ويُحسب الإجمالي على السيرفر، ويُخصم من محفظتك عند التأكيد.'),
               ])
             : const Text('سيتم خصم سعر الاستفهام ورسوم المنصة من محفظتك. هل تريد المتابعة؟'),
         actions: [
