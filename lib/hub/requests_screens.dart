@@ -425,9 +425,45 @@ class RequestDetailScreen extends StatelessWidget {
       ),
     );
     if (ok != true || !context.mounted) return;
+    Future<Map<String, dynamic>> pay({bool approvedSession = false}) async {
+      final res = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('payIstifham').call<Map<String, dynamic>>({
+        'requestId': requestId,
+        'offerId': offerId,
+        if (approvedSession) 'approvedSession': true,
+      });
+      return Map<String, dynamic>.from(res.data);
+    }
+
     try {
-      final res = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('payIstifham').call<Map<String, dynamic>>({'requestId': requestId, 'offerId': offerId});
-      final charged = res.data['totalCharged'];
+      Map<String, dynamic> data;
+      try {
+        data = await pay();
+      } on FirebaseFunctionsException catch (e) {
+        final d = e.details is Map ? Map<String, dynamic>.from(e.details as Map) : const <String, dynamic>{};
+        if ((d['code'] ?? '').toString() != 'asker_approval_required' || !context.mounted) rethrow;
+        // نوع الجلسة أو مدتها في العرض مختلف عن الطلب: موافقة صريحة قبل الدفع.
+        String text = 'نوع الجلسة أو مدتها في هذا العرض يختلف عن طلبك. راجعهما ووافق عليهما قبل الدفع.';
+        try {
+          final p = await PricingService.instance.sessionPricing();
+          final t = p.text('approvalRequired');
+          if (t.isNotEmpty) text = t;
+        } catch (_) {}
+        if (!context.mounted) return;
+        final agree = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('تأكيد اختلاف نوع الجلسة أو مدتها'),
+            content: Text(text, style: const TextStyle(height: 1.7)),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('أوافق وأكمل الدفع')),
+            ],
+          ),
+        );
+        if (agree != true) return;
+        data = await pay(approvedSession: true);
+      }
+      final charged = data['totalCharged'];
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(charged is num ? 'تم الدفع وتأكيد الجلسة. المبلغ المخصوم: ${_n(charged)} ج.م (شامل رسوم المنصة)' : 'تم الدفع وتأكيد الجلسة')));
       }
@@ -856,8 +892,10 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
       return;
     }
     setState(() => _saving = true);
-    try {
-      await _istifhams.add({
+    // نفس الحقول في الحالتين: نداء createIstihfamRequest (المسار المعتمد على السيرفر)،
+    // ولو الدالة لسه مش منشورة على نسخة المنصة (not-found) نكتب مباشرة على Firestore
+    // بنفس الحقول عشان الطلب ما يضيعش.
+    final payload = <String, dynamic>{
         // نوع الجلسة ومدتها وأرضيتها من جدول السيرفر — الاختيار ما يتغيرش بعد الإرسال.
         'sessionType': _sessionType,
         'sessionDuration': _sessionDuration,
@@ -882,7 +920,16 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         'mustafhemId': user.uid,
         'mustafhemName': user.displayName ?? 'مستخدم',
         'createdAt': DateTime.now().toIso8601String(),
-      });
+    };
+    try {
+      try {
+        await HttpsCallable('createIstihfamRequest').call<Map<String, dynamic>>(payload);
+      } on FirebaseFunctionsException catch (e) {
+        final missing = e.code == 'not-found' && (e.message ?? '').contains('غير موجودة');
+        if (!missing) rethrow;
+        debugPrint('createIstifhamRequest غير منشورة على السيرفر بعد؛ الكتابة مباشرة على Firestore بنفس الحقول.');
+        await _istifhams.add(payload);
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الإرسال! سيتم مراجعة طلبك ونشره خلال دقائق')));
       context.pop();
