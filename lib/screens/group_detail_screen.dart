@@ -53,6 +53,12 @@ class GroupDetailScreen extends StatelessWidget {
                         icon: const Icon(Icons.videocam, color: AppColors.accent),
                         label: const Text('إنشاء جلسة', style: TextStyle(color: AppColors.accent, fontWeight: FontWeight.w800)),
                       ),
+                    if (role.can('manageSessions'))
+                      IconButton(
+                        tooltip: 'رصيد الجلسات المباشرة',
+                        icon: const Icon(Icons.timer_outlined),
+                        onPressed: () => context.push('/group/$groupId/live-credit'),
+                      ),
                   ],
                   bottom: TabBar(
                     isScrollable: true,

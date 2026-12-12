@@ -16,12 +16,18 @@ class OffersService {
     required String requestId,
     required num amount,
     required String readyAt,
+    required String sessionType,
+    required int sessionDuration,
     String? details,
   }) async {
+    // sessionFloor مش بتتبعت: السيرفر هو اللي بيحسبها.
     final d = await _call('submitOffer', {
       'requestId': requestId,
       'amount': amount,
+      'sessionType': sessionType,
+      'sessionDuration': sessionDuration,
       'readyAt': readyAt,
+      'source': 'app',
       if (details != null && details.trim().isNotEmpty) 'details': details.trim(),
     });
     return SubmitOfferResult(

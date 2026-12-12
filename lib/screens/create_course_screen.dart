@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../data/categories_tree.dart';
 import '../services/api_functions.dart';
+import '../services/pricing_service.dart';
 import '../services/r2_upload.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
@@ -29,7 +30,9 @@ class _LessonDraft {
 /// إضافة كورس جديد من التطبيق: بيانات الكورس + غلاف + دروس (فيديو لكل درس) تُرفع إلى R2.
 /// يُحفظ الكورس بحالة `pending` وينتظر اعتماد الإدارة قبل ظهوره للعامة.
 class CreateCourseScreen extends StatefulWidget {
-  const CreateCourseScreen({super.key});
+  const CreateCourseScreen({super.key, this.previewPricing});
+  /// جدول شرائح الكورس جاهز للقطات/الاختبارات بدون شبكة.
+  final CoursePricing? previewPricing;
   @override
   State<CreateCourseScreen> createState() => _CreateCourseScreenState();
 }
@@ -49,6 +52,42 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
   bool _busy = false;
   String _status = '';
   double _progress = 0;
+
+  /// شرائح سعة المحتوى وأرضياتها من getCoursePricing.
+  CoursePricing? _pricing;
+  bool _pricingLoading = true;
+  String _tierId = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final preview = widget.previewPricing;
+    if (preview != null) {
+      _pricing = preview;
+      _pricingLoading = false;
+    } else {
+      _loadPricing();
+    }
+  }
+
+  Future<void> _loadPricing() async {
+    try {
+      final p = await PricingService.instance.coursePricing();
+      if (!mounted) return;
+      setState(() {
+        _pricing = p;
+        _pricingLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _pricingLoading = false);
+    }
+  }
+
+  CourseTier? get _tier {
+    final p = _pricing;
+    if (p == null || _tierId.isEmpty) return null;
+    return p.tierById(_tierId);
+  }
 
   FirebaseFunctions get _fn => FirebaseFunctions.instanceFor(region: 'us-central1');
 
@@ -151,6 +190,14 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
     if (_title.text.trim().length < 4) return _toast('اكتب عنوان الكورس');
     if (_desc.text.trim().length < 10) return _toast('اكتب وصفًا للكورس');
     if (price == null || price < 0) return _toast('السعر غير صحيح');
+    final pricing = _pricing;
+    if (pricing == null) return _toast('جدول أسعار الكورسات لم يتحمل بعد. ارجع وجرّب تاني.');
+    final tier = _tier;
+    if (tier == null) return _toast(pricing.tierRequired);
+    if (price < tier.floor) {
+      // نص السيرفر الجاهز بالرقم اللي جاي من جدول الأسعار
+      return _toast(pricing.text('belowFloor').replaceAll('{price}', '${tier.floor}'));
+    }
     final vv = int.tryParse(_validityValue.text.trim());
     if (!_lifetime && (vv == null || vv < 1 || vv > 100)) return _toast('مدة الصلاحية رقم من 1 إلى 100');
     if (_choice.isEmpty || (isOtherNode(_choice.main, _choice.sub, _choice.opt) && _choice.custom.isEmpty)) return _toast('اختر قسم الكورس');
@@ -189,6 +236,8 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
         'title': _title.text.trim(),
         'description': _desc.text.trim(),
         'price': price,
+        'capacityTier': tier.id,
+        'capacityGb': tier.gb,
         'lifetime': _lifetime,
         'validityValue': _lifetime ? 0 : vv,
         'validityUnit': _lifetime ? '' : _validityUnit,
@@ -299,7 +348,38 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
                 const SizedBox(height: 12),
                 TextField(controller: _desc, maxLines: 4, decoration: const InputDecoration(labelText: 'وصف الكورس')),
                 const SizedBox(height: 12),
-                TextField(controller: _price, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر (ج.م) — 0 للمجاني')),
+                if (_pricingLoading)
+                  const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+                else if (_pricing == null)
+                  Row(children: [
+                    const Expanded(child: Text('تعذر تحميل شرائح سعة الكورس', style: TextStyle(color: Colors.red, fontSize: 12.5))),
+                    TextButton(onPressed: _loadPricing, child: const Text('إعادة المحاولة')),
+                  ])
+                else ...[
+                  Text(_pricing!.sectionTitle, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  for (final t in _pricing!.tiers)
+                    RadioListTile<String>(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: t.id,
+                      groupValue: _tierId,
+                      onChanged: (v) => setState(() {
+                        _tierId = v ?? '';
+                        final floor = _tier?.floor;
+                        final current = double.tryParse(_price.text.trim());
+                        if (floor != null && (current == null || current < floor)) _price.text = '$floor';
+                      }),
+                      title: Text(t.label),
+                      subtitle: Text(t.floorLine, style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
+                    ),
+                  if (_pricing!.commissionLine.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(_pricing!.commissionLine, style: const TextStyle(fontSize: 11.5, color: AppColors.muted, height: 1.6)),
+                  ],
+                  const SizedBox(height: 8),
+                ],
+                TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'السعر (ج.م)', helperText: _tier == null ? 'اختر سعة الكورس أولا' : _tier!.floorLine)),
                 const SizedBox(height: 12),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('صلاحية الكورس مدى الحياة'), value: _lifetime, onChanged: (v) => setState(() => _lifetime = v)),
                 if (!_lifetime)

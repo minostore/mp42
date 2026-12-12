@@ -103,7 +103,8 @@ class _PlanChangeSheetState extends State<_PlanChangeSheet> {
     final planId = (t['id'] ?? '').toString();
     if (planId.isEmpty || _busy) return;
     if (widget.currentPlanId.isNotEmpty && planId == widget.currentPlanId) {
-      setState(() => _msg = 'هذه هي شريحتك الحالية.');
+      // نفس الشريحة = تجديد اشتراك، مش تغيير شريحة.
+      await _renew(planId);
       return;
     }
     final price = (t['price'] is num) ? (t['price'] as num).toDouble() : 0.0;
@@ -125,6 +126,46 @@ class _PlanChangeSheetState extends State<_PlanChangeSheet> {
       if (!mounted) return;
       if (await showIdentityRequiredIfNeeded(context, e)) return;
       // أخطاء السيرفر (رصيد غير كافٍ / شريحة حالية / اشتراك غير ساري) تظهر بنصها
+      setState(() => _msg = (e is FirebaseFunctionsException ? (e.message ?? e.code) : e.toString()));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// تجديد الاشتراك على نفس الشريحة عبر subscribeGroup (نفس دالة الويب):
+  /// السعر وفترة الانتهاء من رد السيرفر، والاشتراك الساري بيكمل من periodEnd الحالي.
+  Future<void> _renew(String planId) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('تجديد الاشتراك'),
+        content: const Text('هيتجدد نفس الشريحة. لو الاشتراك ساري، الشهر الجديد يبدأ بعد نهاية الفترة الحالية؛ ولو منتهي أو في فترة سماح يبدأ من الآن. المبلغ بيحدده السيرفر ويتخصم من محفظتك الآن.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('تجديد')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _msg = null;
+    });
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('subscribeGroup')
+          .call<Map<String, dynamic>>({'groupId': widget.groupId, 'planId': planId});
+      final price = res.data['price'];
+      final periodEnd = (res.data['periodEnd'] ?? '').toString().trim();
+      final label = price is num ? '${_money(price)} ج.م' : '';
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('تم تجديد الاشتراك${label.isEmpty ? '' : ' بمبلغ $label'}${periodEnd.isEmpty ? '' : '، والفترة الجديدة تنتهي $periodEnd'}'),
+      ));
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      if (await showIdentityRequiredIfNeeded(context, e)) return;
       setState(() => _msg = (e is FirebaseFunctionsException ? (e.message ?? e.code) : e.toString()));
     } finally {
       if (mounted) setState(() => _busy = false);

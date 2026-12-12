@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../hub/hub_common.dart';
 import '../services/api_functions.dart';
 import '../services/identity_service.dart';
 import '../services/support_contact.dart';
@@ -430,6 +431,13 @@ class _IdentityVerificationScreenState extends State<IdentityVerificationScreen>
         const SizedBox(height: 10),
         _stepCard(current),
       ],
+      // بند 52: تحت الرسالة زر «توثيق الهوية» يفتح صفحة التوثيق على المنصة بنفس الحساب.
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: () => openWebPage(context, '/verify-identity', inApp: false),
+        icon: const Icon(Icons.verified_user_outlined, size: 18),
+        label: const Text('توثيق الهوية'),
+      ),
       if (current == null) ...[
         const SizedBox(height: 14),
         if (_submitError.isNotEmpty) ...[
