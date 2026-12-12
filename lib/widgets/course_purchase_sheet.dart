@@ -1,4 +1,5 @@
 import 'course_validity.dart';
+import 'payment_method_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -217,13 +218,11 @@ class _PurchaseSheetState extends State<_PurchaseSheet> {
                     title: const Text('رصيد المحفظة'),
                     subtitle: Text('رصيدك: ${_balance.toStringAsFixed(2)} جنيه'),
                   ),
-                  for (final m in _methods)
-                    RadioListTile<String>(
-                      contentPadding: EdgeInsets.zero,
-                      value: m['id'].toString(),
-                      groupValue: _method,
-                      onChanged: (v) => setState(() { _method = v!; _paymentId = null; _receipt = null; _msg = null; }),
-                      title: Text((m['name'] ?? m['id']).toString()),
+                  if (_methods.isNotEmpty)
+                    PaymentMethodPicker(
+                      methods: _methods,
+                      value: _method,
+                      onChanged: (id) => setState(() { _method = id; _paymentId = null; _receipt = null; _msg = null; }),
                     ),
                   if (sel != null) ...[
                     const Text('حوّل المبلغ على:', style: TextStyle(fontWeight: FontWeight.w700)),

@@ -8,6 +8,7 @@ import '../services/api_functions.dart';
 import '../services/course_groups_service.dart';
 import '../services/payment_receipt_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/payment_method_picker.dart';
 
 /// شاشة «عرض الصحاب»: تطبيق كود، كتابة الأرقام التعريفية للأعضاء، ثم دفع واحد
 /// عن المجموعة كاملة. كل الأسعار والأعضاء والرسائل من السيرفر.
@@ -441,20 +442,19 @@ class _CourseGroupPurchaseScreenState extends State<CourseGroupPurchaseScreen> {
                       title: const Text('رصيد المحفظة'),
                       subtitle: Text('رصيدك: ${_balance.toStringAsFixed(2)} جنيه'),
                     ),
-                    for (final m in _methods)
-                      RadioListTile<String>(
-                        contentPadding: EdgeInsets.zero,
-                        value: m['id'].toString(),
-                        groupValue: _method,
-                        onChanged: _paymentId != null
-                            ? null
-                            : (v) => setState(() {
-                                  _method = v!;
-                                  _paymentId = null;
-                                  _receipt = null;
-                                  _msg = null;
-                                }),
-                        title: Text((m['name'] ?? m['id']).toString()),
+                    if (_methods.isNotEmpty)
+                      AbsorbPointer(
+                        absorbing: _paymentId != null,
+                        child: PaymentMethodPicker(
+                          methods: _methods,
+                          value: _method,
+                          onChanged: (id) => setState(() {
+                            _method = id;
+                            _paymentId = null;
+                            _receipt = null;
+                            _msg = null;
+                          }),
+                        ),
                       ),
                     if (sel != null) ...[
                       const Text('حوّل المبلغ على:', style: TextStyle(fontWeight: FontWeight.w700)),
