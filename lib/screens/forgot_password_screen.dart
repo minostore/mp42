@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 import '../services/error_center.dart';
+import '../services/email_verification_gate.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -19,6 +20,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _sent = false;
 
   Future<void> _submit() async {
+    // بوابة البريد المؤكد: استعادة كلمة المرور بالبريد من الإجراءات التلاتة اللي محتاجة تأكيد.
+    if (!await requireVerifiedEmailForReset(context, _emailCtrl.text.trim())) return;
     setState(() => _loading = true);
     try {
       await _auth.sendPasswordReset(_emailCtrl.text.trim());

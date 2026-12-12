@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+
+import '../services/email_verification_gate.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -450,6 +452,8 @@ class _DeleteConfirmScreenState extends State<_DeleteConfirmScreen> {
       setState(() => _error = 'اكتب كلمة السر الأول');
       return;
     }
+    // بوابة البريد المؤكد: حذف الحساب من الإجراءات التلاتة اللي محتاجة تأكيد.
+    if (!await requireVerifiedEmail(context, action: 'حذف الحساب')) return;
     if (_busy || _cool > 0) return;
     setState(() {
       _busy = true;
