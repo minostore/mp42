@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../services/api_functions.dart';
 import '../services/course_groups_service.dart';
 import '../services/group_plan_service.dart';
+import '../services/payment_receipt_service.dart';
 import '../theme/app_theme.dart';
 import 'identity_gate.dart';
 
@@ -66,15 +67,19 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> {
       setState(() => _msg = 'السيرفر أنشأ الطلب من غير رقم دفع. كلّم الدعم.');
       return;
     }
-    final paid = await showDialog<bool>(
+    final result = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (c) => _TransferDialog(order: order, planId: planId),
     );
-    if (paid == true && mounted) {
+    if (!mounted) return;
+    if (result == 'activated') {
       bumpGroupUsage();
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تفعيل الاشتراك.')));
       await _load();
+    } else if (result == 'expired') {
+      // الطلب انتهت صلاحيته (180 دقيقة): طلب جديد بنفس الشريحة.
+      await _payWithGateway(t);
     }
   }
 
@@ -390,9 +395,12 @@ class _TransferDialog extends StatefulWidget {
 
 class _TransferDialogState extends State<_TransferDialog> {
   bool _checking = false;
+  bool _uploading = false;
+  int _uploads = 0;
   String? _status;
   bool _activated = false;
   bool _rejected = false;
+  bool _expired = false;
 
   static String _money(num v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
 
@@ -411,6 +419,14 @@ class _TransferDialogState extends State<_TransferDialog> {
             _activated = true;
             _checking = false;
             _status = 'تم تأكيد الدفع وتفعيل الاشتراك.';
+          });
+          return;
+        }
+        if (st.status.toLowerCase().contains('expired')) {
+          setState(() {
+            _expired = true;
+            _checking = false;
+            _status = 'انتهت صلاحية الطلب (180 دقيقة). اعمل طلب جديد بنفس الشريحة.';
           });
           return;
         }
@@ -443,6 +459,45 @@ class _TransferDialogState extends State<_TransferDialog> {
         _status = 'لسه مفيش تأكيد. لو حوّلت، جرّب «تحقق من الدفع» تاني بعد شوية.';
       });
     }
+  }
+
+  /// رفع صورة الإيصال لنفس الطلب: createPaymentReceiptUploadUrl ثم PUT ثم attachPaymentReceipt.
+  /// الرفع مش بيفعّل حاجة — التفعيل بعد مطابقة التحويل على السيرفر.
+  Future<void> _uploadReceipt() async {
+    if (_uploading || _activated || _expired) return;
+    if (_uploads >= 3) {
+      setState(() => _status = 'الحد الأقصى 3 إيصالات للطلب الواحد.');
+      return;
+    }
+    PickedReceipt? picked;
+    try {
+      picked = await PaymentReceiptService.instance.pick();
+    } catch (e) {
+      setState(() => _status = '$e');
+      return;
+    }
+    if (picked == null) return;
+    final ct = picked.contentType.toLowerCase();
+    if (ct != 'image/jpeg' && ct != 'image/png' && ct != 'image/webp') {
+      setState(() => _status = 'الإيصال لازم يكون صورة JPG أو PNG أو WEBP.');
+      return;
+    }
+    setState(() {
+      _uploading = true;
+      _status = 'بنرفع الإيصال...';
+    });
+    final r = await PaymentReceiptService.instance.upload(widget.order.paymentId, picked);
+    if (!mounted) return;
+    setState(() {
+      _uploading = false;
+      if (r.uploaded) {
+        _uploads++;
+        _status = 'الإيصال وصل، بنتحقق من التحويل.';
+      } else {
+        _status = r.error ?? 'تعذر رفع الإيصال. جرّب تاني.';
+      }
+    });
+    if (r.uploaded) await _check();
   }
 
   @override
@@ -515,13 +570,23 @@ class _TransferDialogState extends State<_TransferDialog> {
                     color: _activated ? const Color(0xFF15803D) : (_rejected ? const Color(0xFFDC2626) : AppColors.muted),
                   )),
             ),
-          if (_checking) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(minHeight: 3)),
+          if (_checking || _uploading) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(minHeight: 3)),
         ]),
       ),
       actions: [
-        TextButton(onPressed: _checking ? null : () => Navigator.pop(context, _activated), child: Text(_activated ? 'تمام' : 'إغلاق')),
-        if (!_activated)
+        TextButton(
+          onPressed: _checking ? null : () => Navigator.pop(context, _activated ? 'activated' : null),
+          child: Text(_activated ? 'تمام' : 'إغلاق'),
+        ),
+        if (_expired)
+          FilledButton(onPressed: () => Navigator.pop(context, 'expired'), child: const Text('إنشاء طلب جديد'))
+        else if (!_activated) ...[
+          OutlinedButton(
+            onPressed: (_checking || _uploading) ? null : _uploadReceipt,
+            child: Text(_uploads == 0 ? 'ارفع صورة الإيصال' : 'إيصال تاني (${_uploads}/3)'),
+          ),
           FilledButton(onPressed: _checking ? null : _check, child: Text(_rejected ? 'تحقق تاني' : 'تحقق من الدفع')),
+        ],
       ],
     );
   }
