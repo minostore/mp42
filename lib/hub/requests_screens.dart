@@ -540,12 +540,16 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
     return _pricing?.durations.isNotEmpty == true ? _pricing!.durations.first.minutes : null;
   }
 
-  int? _effectiveFloor(Map<String, dynamic> req) {
-    final p = _pricing;
-    final type = _effectiveType(req);
-    final dur = _effectiveDuration(req);
-    if (p == null || type.isEmpty || dur == null) return null;
-    return p.floorFor(type, dur);
+  /// أقل سعر مسموح لهذا العرض كما يرجّعه السيرفر مع الطلب.
+  /// ده أعلى من أرضية الجدول لما يكون سعر الطلب نفسه أعلى، فمينفعش يتحسب هنا.
+  int? _serverMinOffer(Map<String, dynamic> req) {
+    for (final key in const ['minOffer', 'minAllowed', 'sessionMinOffer', 'offerMin']) {
+      final v = req[key];
+      if (v is num) return v.toInt();
+      final parsed = int.tryParse('$v');
+      if (parsed != null) return parsed;
+    }
+    return null;
   }
 
   @override
@@ -670,7 +674,7 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                 final budget = rawBudget is num ? rawBudget.toDouble() : null;
                 final pricing = _pricing;
                 final reqDuration = _effectiveDuration(r);
-                final floor = _effectiveFloor(r);
+                final minOffer = _serverMinOffer(r);
                 return ListView(padding: const EdgeInsets.all(16), children: [
                   Card(
                     color: AppColors.primaryDark,
@@ -729,9 +733,9 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
                       labelText: 'السعر (ج.م)',
-                      helperText: floor == null
-                          ? 'اختر نوع الجلسة ومدتها أولا'
-                          : pricing!.lineWithPrice('offerFloorLine', floor),
+                      helperText: minOffer == null
+                          ? 'أقل سعر مسموح بيظهر هنا من السيرفر'
+                          : pricing!.lineWithPrice('offerFloorLine', minOffer),
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -931,7 +935,9 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
             labelText: 'السعر الذي ستدفعه (${_pricing?.currencyInTable ?? 'ج.م'})',
-            helperText: _floor == null ? 'اختر نوع الجلسة ومدتها أولا' : 'أقل سعر لهذا الاختيار ${_floor!} ${_pricing?.currencyInSentence ?? 'جنيها'}',
+            helperText: _floor == null
+                ? 'اختر نوع الجلسة ومدتها أولا'
+                : 'تُضاف رسوم المنصة فوق هذا السعر عند الدفع',
           ),
         ),
         const SizedBox(height: 12),
