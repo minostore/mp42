@@ -96,9 +96,32 @@ class HttpsCallable {
         .timeout(const Duration(seconds: 60));
   }
 
+  /// جلسة الدخول بترجع من التخزين بعد فتح التطبيق بشوية، والنداءات اللي بتشتغل بدري
+  /// كانت بتطلع من غير توكن وترجع 401. بننتظر الجلسة لحد المدة دي قبل أي نداء.
+  static const Duration authWait = Duration(seconds: 4);
+
+  /// توكن المستخدم بعد انتظار الجلسة؛ null لو مفيش حساب مسجل دخول.
+  Future<String?> _waitForToken() async {
+    var user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      try {
+        user = await FirebaseAuth.instance.authStateChanges().firstWhere((u) => u != null).timeout(authWait);
+      } on TimeoutException {
+        user = null;
+      } catch (_) {
+        user = null;
+      }
+    }
+    if (user == null) return null;
+    try {
+      return await user.getIdToken();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<HttpsCallableResult<T>> call<T>([dynamic parameters]) async {
-    final user = FirebaseAuth.instance.currentUser;
-    final token = user == null ? null : await user.getIdToken();
+    final token = await _waitForToken();
     http.Response response;
     try {
       final base = await _resolveBase();
