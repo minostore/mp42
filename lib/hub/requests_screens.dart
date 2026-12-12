@@ -16,6 +16,7 @@ import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
 import '../widgets/rating_prompt_card.dart';
 import '../widgets/identity_gate.dart';
+import '../widgets/istifham_pay_sheet.dart';
 import 'hub_common.dart';
 
 CollectionReference<Map<String, dynamic>> get _istifhams => FirebaseFirestore.instance.collection('istifhams');
@@ -386,73 +387,13 @@ class RequestDetailScreen extends StatelessWidget {
 
   String _n(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
 
+  /// دفع عرض الاستفهام: ورقة فيها رصيد المحفظة أو بوابة الدفع بنفس قائمة
+  /// طرق الدفع المستخدمة في الكورسات واشتراك المجموعات. كل المبالغ من السيرفر.
   Future<void> _payOffer(BuildContext context, String offerId, Map<String, dynamic> o) async {
-    final price = (o['amount'] is num) ? (o['amount'] as num) : 0;
-    // مفيش أي حساب رسوم أو إجمالي في التطبيق: السيرفر بيخصم الإجمالي ويرجّعه في totalCharged.
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('تأكيد الدفع'),
-        content: price > 0
-            ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('سعر الاستفهام: ${_n(price)} ج.م'),
-                const SizedBox(height: 8),
-                const Text('تُضاف رسوم المنصة ويُحسب الإجمالي على السيرفر، ويُخصم من محفظتك عند التأكيد.'),
-              ])
-            : const Text('سيتم خصم سعر الاستفهام ورسوم المنصة من محفظتك. هل تريد المتابعة؟'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('ادفع الآن')),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    Future<Map<String, dynamic>> pay({bool approvedSession = false}) async {
-      final res = await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('payIstifham').call<Map<String, dynamic>>({
-        'requestId': requestId,
-        'offerId': offerId,
-        if (approvedSession) 'approvedSession': true,
-      });
-      return Map<String, dynamic>.from(res.data);
-    }
-
-    try {
-      Map<String, dynamic> data;
-      try {
-        data = await pay();
-      } on FirebaseFunctionsException catch (e) {
-        final d = e.details is Map ? Map<String, dynamic>.from(e.details as Map) : const <String, dynamic>{};
-        if ((d['code'] ?? '').toString() != 'asker_approval_required' || !context.mounted) rethrow;
-        // نوع الجلسة أو مدتها في العرض مختلف عن الطلب: موافقة صريحة قبل الدفع.
-        String text = 'نوع الجلسة أو مدتها في هذا العرض يختلف عن طلبك. راجعهما ووافق عليهما قبل الدفع.';
-        try {
-          final p = await PricingService.instance.sessionPricing();
-          final t = p.text('approvalRequired');
-          if (t.isNotEmpty) text = t;
-        } catch (_) {}
-        if (!context.mounted) return;
-        final agree = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('تأكيد اختلاف نوع الجلسة أو مدتها'),
-            content: Text(text, style: const TextStyle(height: 1.7)),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('أوافق وأكمل الدفع')),
-            ],
-          ),
-        );
-        if (agree != true) return;
-        data = await pay(approvedSession: true);
-      }
-      final charged = data['totalCharged'];
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(charged is num ? 'تم الدفع وتأكيد الجلسة. المبلغ المخصوم: ${_n(charged)} ج.م (شامل رسوم المنصة)' : 'تم الدفع وتأكيد الجلسة')));
-      }
-    } on FirebaseFunctionsException catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'تعذر الدفع'), action: SnackBarAction(label: 'شحن المحفظة', onPressed: () => openWebPage(context, '/wallet', inApp: false))));
-      }
+    final ok = await showIstifhamPaySheet(context, requestId: requestId, offerId: offerId, offer: o);
+    if (!context.mounted) return;
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال الدفع. التفعيل بيتم على السيرفر بعد التحقق.')));
     }
   }
 
@@ -479,7 +420,7 @@ class RequestDetailScreen extends StatelessWidget {
             const SizedBox(height: 10),
             ElevatedButton(
               onPressed: () => _payOffer(context, offerId, o),
-              child: Text('دفع العرض من المحفظة${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${o['amount']} ج.م + رسوم)' : ''}'),
+              child: Text('دفع العرض${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${o['amount']} ج.م + رسوم)' : ''}'),
             ),
           ],
         ]),
