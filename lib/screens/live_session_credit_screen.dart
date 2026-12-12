@@ -65,13 +65,13 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = (e.message ?? '').trim().isEmpty ? 'تعذر تحميل الرصيد' : e.message!.trim();
+        _error = (e.message ?? '').trim().isEmpty ? 'تعذر تحميل الرصيد (الرمز: ${e.code})' : e.message!.trim();
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'تعذر تحميل الرصيد';
+        _error = 'تعذر تحميل الرصيد.\n$e';
       });
     }
   }
@@ -185,7 +185,7 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
       );
       if (mounted) _load();
     } on FirebaseFunctionsException catch (e) {
-      if (mounted) _snack((e.message ?? '').trim().isEmpty ? 'تعذر إنهاء الجلسة' : e.message!.trim());
+      if (mounted) _snack((e.message ?? '').trim().isEmpty ? 'تعذر إنهاء الجلسة (الرمز: ${e.code})' : e.message!.trim());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -201,7 +201,7 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
       _snack(text.isEmpty ? 'تم تحويل الحجز لقيد المراجعة' : text);
       _load();
     } on FirebaseFunctionsException catch (e) {
-      if (mounted) _snack((e.message ?? '').trim().isEmpty ? 'تعذر تحويل الحجز للمراجعة' : e.message!.trim());
+      if (mounted) _snack((e.message ?? '').trim().isEmpty ? 'تعذر تحويل الحجز للمراجعة (الرمز: ${e.code})' : e.message!.trim());
     } finally {
       if (mounted) setState(() => _busy = false);
     }

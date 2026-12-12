@@ -174,10 +174,12 @@ class HttpsCallable {
     final error = body['error'];
     if (response.statusCode != 200 || error != null) {
       final map = error is Map ? error : const {};
-      String message = (map['message'] ?? 'internal').toString();
+      String code = (map['code'] ?? 'internal').toString();
+      // رسالة السيرفر بتوصل زي ما هي؛ لو مش موجودة بنقول كده مع رمز الخطأ بدل كلمة إنجليزية عامة.
+      String message = (map['message'] ?? '').toString().trim();
+      if (message.isEmpty) message = 'السيرفر رجّع خطأ بدون رسالة (الرمز: $code)';
       String? cause = (map['cause'] ?? '').toString().isEmpty ? null : map['cause'].toString();
       String? fix = (map['fix'] ?? '').toString().isEmpty ? null : map['fix'].toString();
-      String code = (map['code'] ?? 'internal').toString();
       if (!parsed) {
         // السيرفر رد بصفحة غير JSON: نشرح الحالة حسب رمز HTTP
         final s = response.statusCode;
