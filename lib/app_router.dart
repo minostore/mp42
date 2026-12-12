@@ -19,6 +19,7 @@ import 'screens/account_security_screen.dart';
 import 'screens/identity_verification_screen.dart';
 import 'screens/support_chat_screen.dart';
 import 'screens/edit_owner_name_screen.dart';
+import 'screens/group_subscription_screen.dart';
 import 'screens/live_session_credit_screen.dart';
 import 'screens/meeting_screen.dart';
 import 'screens/notifications_tab.dart';
@@ -179,6 +180,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/account-security', builder: (context, state) => const AccountSecurityScreen()),
       GoRoute(path: '/identity-verification', builder: (context, state) => const IdentityVerificationScreen()),
       GoRoute(path: '/group/:id/live-credit', builder: (context, state) => LiveSessionCreditScreen(groupId: state.pathParameters['id'] ?? '')),
+      GoRoute(path: '/group/:id/subscription', builder: (context, state) => GroupSubscriptionScreen(groupId: state.pathParameters['id'] ?? '')),
       GoRoute(path: '/support-chat', builder: (context, state) => const SupportChatScreen()),
       GoRoute(path: '/edit-owner-name', builder: (context, state) => EditOwnerNameScreen(currentName: (state.extra as String?) ?? '')),
       GoRoute(
