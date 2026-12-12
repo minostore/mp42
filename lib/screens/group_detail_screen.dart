@@ -9,7 +9,6 @@ import '../theme/app_theme.dart';
 import '../services/api_functions.dart';
 import '../services/error_center.dart';
 import '../widgets/group_plan_usage.dart';
-import 'group_subscription_screen.dart';
 import 'group_manage.dart';
 
 /// داخل المجموعة: الفيديوهات، ملفات PDF، الاختبارات، الجلسات المباشرة والمسجلة. كل شيء يُفتح داخل التطبيق.

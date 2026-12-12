@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,12 +11,14 @@ import '../services/payment_receipt_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/group_plan_usage.dart';
 import '../widgets/identity_gate.dart';
+import '../widgets/payment_method_picker.dart';
 
 /// صفحة اشتراك المجموعة للمالك: الحالة الحالية، شريطا الاستخدام، جدول الشرائح،
-/// ودفع الشريحة بالتحويل (حساب + رقم طلب + إيصال) أو من المحفظة.
+/// ودفع الشريحة إما عبر بوابة الدفع (طريقة دفع + رقم + حساب تحويل + إيصال)
+/// أو من رصيد المحفظة.
 ///
 /// كل الأسعار والسعات من `getGroupPricing`، والحالة من `getGroupSubscription`،
-/// والمبلغ المخصوم من رد السيرفر. التطبيق لا يحسب أي رقم ولا يفعّل أي شيء.
+/// والمبلغ النهائي من رد السيرفر. التطبيق لا يحسب أي رقم ولا يفعّل أي شيء.
 class GroupSubscriptionScreen extends StatefulWidget {
   final String groupId;
   const GroupSubscriptionScreen({super.key, required this.groupId});
@@ -30,6 +33,7 @@ class _GroupSubscriptionScreenState extends State<GroupSubscriptionScreen> {
   Map<String, dynamic> _sub = const <String, dynamic>{};
   List<Map<String, dynamic>> _tiers = const <Map<String, dynamic>>[];
   int _discountPct = 0;
+  String _walletBusyPlanId = '';
 
   @override
   void initState() {
@@ -112,23 +116,56 @@ class _GroupSubscriptionScreenState extends State<GroupSubscriptionScreen> {
     return '${d.year}/${d.month.toString().padLeft(2, '0')}/${d.day.toString().padLeft(2, '0')}';
   }
 
-  String _actionLabel(Map<String, dynamic> t) {
+  bool _isCurrentTier(Map<String, dynamic> t) {
     final id = (t['id'] ?? '').toString();
-    if (_currentPlanId.isEmpty) return 'اشترك';
-    if (id == _currentPlanId) return 'تجديد';
-    final cur = _tierById(_currentPlanId);
-    if (cur == null) return 'اختيار';
-    final a = _students(t), b = _students(cur);
-    if (a > b) return 'ترقية';
-    if (a < b) return 'تخفيض';
-    return 'تغيير';
+    return id.isNotEmpty && id == _currentPlanId;
   }
 
-  Future<void> _openTier(Map<String, dynamic> t) async {
+  /// زر المحفظة: «تجديد من رصيد المحفظة (السعر)» أو «اشتراك من رصيد المحفظة (السعر)»،
+  /// وللشريحة المختلفة «تغيير الشريحة من رصيد المحفظة (السعر)».
+  String _walletLabel(Map<String, dynamic> t) {
+    final price = '${_money(_price(t))} ج.م';
+    if (_currentPlanId.isEmpty) return 'اشتراك من رصيد المحفظة ($price)';
+    if (_isCurrentTier(t)) return 'تجديد من رصيد المحفظة ($price)';
+    return 'تغيير الشريحة من رصيد المحفظة ($price)';
+  }
+
+  Future<void> _payWallet(Map<String, dynamic> t) async {
+    final planId = (t['id'] ?? '').toString();
+    if (planId.isEmpty || _walletBusyPlanId.isNotEmpty) return;
+    setState(() => _walletBusyPlanId = planId);
+    try {
+      final sameOrNew = _currentPlanId.isEmpty || _isCurrentTier(t);
+      final r = sameOrNew
+          ? await GroupPlanService.instance.subscribe(groupId: widget.groupId, planId: planId)
+          : await GroupPlanService.instance.upgrade(groupId: widget.groupId, planId: planId);
+      if (!mounted) return;
+      final price = r.price == null ? '' : ' بمبلغ ${_money(r.price!)} ج.م';
+      final end = r.periodEnd.trim();
+      setState(() => _walletBusyPlanId = '');
+      bumpGroupUsage();
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('تم الخصم من المحفظة$price${end.isEmpty ? '' : '، والفترة الجديدة تنتهي $end'}'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _walletBusyPlanId = '');
+      if (await showIdentityRequiredIfNeeded(context, e)) return;
+      if (!mounted) return;
+      final msg = e is FirebaseFunctionsException
+          ? ((e.message ?? '').trim().isEmpty ? 'تعذر الخصم من المحفظة (الرمز: ${e.code})' : e.message!.trim())
+          : '$e';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _openGateway(Map<String, dynamic> t) async {
     final paid = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (c) => _PayDialog(groupId: widget.groupId, tier: t, action: _actionLabel(t), currentPlanId: _currentPlanId),
+      builder: (c) => _GatewayDialog(groupId: widget.groupId, tier: t),
     );
     if (paid == true && mounted) {
       bumpGroupUsage();
@@ -221,7 +258,7 @@ class _GroupSubscriptionScreenState extends State<GroupSubscriptionScreen> {
               else
                 for (final t in _tiers) _tierCard(t),
               const SizedBox(height: 10),
-              const Text('الدفع بالتحويل على حساب المنصة أو من رصيد محفظتك، والمبلغ النهائي بيحدده السيرفر.',
+              const Text('المبلغ النهائي بيحدده السيرفر على فاتورة الشريحة وأي إضافات سارية.',
                   style: TextStyle(fontSize: 11.5, color: AppColors.muted, height: 1.6)),
             ],
           ],
@@ -231,8 +268,10 @@ class _GroupSubscriptionScreenState extends State<GroupSubscriptionScreen> {
   }
 
   Widget _tierCard(Map<String, dynamic> t) {
-    final id = (t['id'] ?? '').toString();
-    final isCurrent = id.isNotEmpty && id == _currentPlanId;
+    final isCurrent = _isCurrentTier(t);
+    final planId = (t['id'] ?? '').toString();
+    final busy = _walletBusyPlanId == planId && planId.isNotEmpty;
+    final anyBusy = _walletBusyPlanId.isNotEmpty;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -257,11 +296,21 @@ class _GroupSubscriptionScreenState extends State<GroupSubscriptionScreen> {
           const SizedBox(height: 2),
           Text('${_students(t)} طالب • ${_gbLabel(_gb(t))} جيجا تخزين', style: const TextStyle(fontSize: 12.5, color: AppColors.muted)),
           const SizedBox(height: 10),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
+          SizedBox(
+            width: double.infinity,
             child: FilledButton(
-              onPressed: () => _openTier(t),
-              child: Text(_actionLabel(t)),
+              onPressed: anyBusy ? null : () => _openGateway(t),
+              child: Text('ادفع عبر بوابة الدفع (${_money(_price(t))} ج.م + إضافات)'),
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: anyBusy ? null : () => _payWallet(t),
+              child: busy
+                  ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(_walletLabel(t)),
             ),
           ),
         ]),
@@ -270,23 +319,27 @@ class _GroupSubscriptionScreenState extends State<GroupSubscriptionScreen> {
   }
 }
 
-/// حوار الدفع لشريحة واحدة: اختيار الطريقة، ثم تحويل (حساب + إيصال + متابعة)
-/// أو خصم من المحفظة. كل الأخطاء بتظهر جوه الحوار نفسه.
-class _PayDialog extends StatefulWidget {
+/// حوار بوابة الدفع لشريحة واحدة: طريقة الدفع (مجموعات المنصة) ورقم الحساب/الهاتف،
+/// ثم طلب على السيرفر بحساب التحويل ورقم الطلب، ومتابعة الحالة ورفع الإيصال.
+/// مفيش أي نداء للسيرفر قبل ما المستخدم يختار ويضغط «تأكيد طلب الدفع».
+class _GatewayDialog extends StatefulWidget {
   final String groupId;
   final Map<String, dynamic> tier;
-  final String action;
-  final String currentPlanId;
-  const _PayDialog({required this.groupId, required this.tier, required this.action, required this.currentPlanId});
+  const _GatewayDialog({required this.groupId, required this.tier});
 
   @override
-  State<_PayDialog> createState() => _PayDialogState();
+  State<_GatewayDialog> createState() => _GatewayDialogState();
 }
 
-enum _Step { choose, walletBusy, transfer }
+enum _Step { pick, busy, order }
 
-class _PayDialogState extends State<_PayDialog> {
-  _Step _step = _Step.choose;
+class _GatewayDialogState extends State<_GatewayDialog> {
+  _Step _step = _Step.pick;
+  final TextEditingController _phone = TextEditingController();
+  List<Map<String, dynamic>> _methods = const <Map<String, dynamic>>[];
+  bool _loadingMethods = true;
+  String? _methodsError;
+  String _methodId = '';
   String? _error;
   GroupPlanOrder? _order;
   bool _checking = false;
@@ -298,60 +351,90 @@ class _PayDialogState extends State<_PayDialog> {
   bool _expired = false;
 
   String get _planId => (widget.tier['id'] ?? '').toString();
-  bool get _isCurrent => _planId.isNotEmpty && _planId == widget.currentPlanId;
-  bool get _hasCurrent => widget.currentPlanId.isNotEmpty;
   static String _money(num v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+  static int _students(Map<String, dynamic> t) => (t['students'] is num) ? (t['students'] as num).toInt() : (int.tryParse('${t['students'] ?? ''}') ?? 0);
+  static double _gb(Map<String, dynamic> t) => (t['gb'] is num) ? (t['gb'] as num).toDouble() : (double.tryParse('${t['gb'] ?? ''}') ?? 0);
+  static String _gbLabel(double v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
 
-  String get _label => '${widget.tier['students'] ?? ''} طالب / ${widget.tier['gb'] ?? ''} جيجا';
+  String get _digits => _phone.text.replaceAll(RegExp(r'[^0-9]'), '');
+  bool get _phoneOk => _digits.length >= 8;
 
-  Future<void> _payWallet() async {
-    setState(() {
-      _step = _Step.walletBusy;
-      _error = null;
-    });
+  @override
+  void initState() {
+    super.initState();
+    _loadMethods();
+  }
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadMethods() async {
     try {
-      final r = (_isCurrent || !_hasCurrent)
-          ? await GroupPlanService.instance.subscribe(groupId: widget.groupId, planId: _planId)
-          : await GroupPlanService.instance.upgrade(groupId: widget.groupId, planId: _planId);
+      final snap = await FirebaseFirestore.instance
+          .collection('paymentMethods')
+          .where('active', isEqualTo: true)
+          .get();
+      final list = snap.docs.map((d) => <String, dynamic>{'id': d.id, ...d.data()}).toList();
       if (!mounted) return;
-      final price = r.price == null ? '' : ' بمبلغ ${_money(r.price!)} ج.م';
-      final end = r.periodEnd.trim();
-      setState(() => _status = 'تم الخصم من المحفظة$price${end.isEmpty ? '' : '، والفترة الجديدة تنتهي $end'}');
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-      if (mounted) Navigator.pop(context, true);
+      setState(() {
+        _methods = list;
+        _loadingMethods = false;
+        _methodsError = null;
+      });
     } catch (e) {
       if (!mounted) return;
-      if (await showIdentityRequiredIfNeeded(context, e)) return;
       setState(() {
-        _step = _Step.choose;
-        _error = e is FirebaseFunctionsException
-            ? ((e.message ?? '').trim().isEmpty ? 'تعذر الخصم من المحفظة (الرمز: ${e.code})' : e.message!.trim())
-            : '$e';
+        _loadingMethods = false;
+        _methodsError = 'تعذر تحميل طرق الدفع.\n$e';
       });
     }
   }
 
-  Future<void> _createOrder() async {
+  Future<void> _confirm() async {
+    if (_methodId.isEmpty) {
+      setState(() => _error = 'اختر طريقة الدفع');
+      return;
+    }
+    if (!_phoneOk) {
+      setState(() => _error = 'اكتب رقم الحساب/الهاتف الذي سيتم التحويل منه');
+      return;
+    }
     setState(() {
+      _step = _Step.busy;
       _error = null;
-      _status = 'بننشئ طلب الدفع...';
     });
     try {
-      final order = await GroupPlanService.instance.createOrder(groupId: widget.groupId, planId: _planId);
+      final order = await GroupPlanService.instance.createOrder(
+        groupId: widget.groupId,
+        planId: _planId,
+        paymentMethod: _methodId,
+        phone: _phone.text.trim(),
+      );
       if (!mounted) return;
       if (order.paymentId.isEmpty) {
-        setState(() => _error = 'السيرفر أنشأ الطلب من غير رقم دفع. كلّم الدعم.');
+        setState(() {
+          _step = _Step.pick;
+          _error = 'السيرفر أنشأ الطلب من غير رقم دفع. كلّم الدعم.';
+        });
         return;
       }
       setState(() {
         _order = order;
-        _step = _Step.transfer;
+        _step = _Step.order;
         _status = null;
       });
     } catch (e) {
       if (!mounted) return;
-      if (await showIdentityRequiredIfNeeded(context, e)) return;
+      if (await showIdentityRequiredIfNeeded(context, e)) {
+        if (mounted) setState(() => _step = _Step.pick);
+        return;
+      }
+      if (!mounted) return;
       setState(() {
+        _step = _Step.pick;
         _error = e is FirebaseFunctionsException
             ? ((e.message ?? '').trim().isEmpty ? 'تعذر إنشاء طلب الدفع (الرمز: ${e.code})' : e.message!.trim())
             : '$e';
@@ -458,34 +541,74 @@ class _PayDialogState extends State<_PayDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('${widget.action} — $_label'),
+      title: const Text('دفع الاشتراك عبر بوابة الدفع'),
       content: SingleChildScrollView(child: _body()),
       actions: _actions(),
     );
   }
 
   Widget _body() {
-    final order = _order;
-    if (_step == _Step.choose) {
-      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(
-          _isCurrent || !_hasCurrent
-              ? 'الشريحة: $_label — ${_money((widget.tier['price'] is num) ? (widget.tier['price'] as num) : 0)} جنيه / شهر. المبلغ النهائي بيحدده السيرفر.'
-              : 'الشريحة الجديدة: $_label. سيتم إيقاف العمل بالشريحة الحالية مع إلغاء الأيام المتبقية منها، ويبدأ الشهر الجديد من اليوم.',
-          style: const TextStyle(height: 1.7),
-        ),
-        const SizedBox(height: 10),
-        if (_error != null)
-          Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), height: 1.6, fontWeight: FontWeight.w700)),
-      ]);
-    }
-    if (_step == _Step.walletBusy) {
+    if (_step == _Step.busy) {
       return Column(mainAxisSize: MainAxisSize.min, children: [
         const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: CircularProgressIndicator()),
-        Text(_status ?? 'بنخصم من المحفظة...', style: const TextStyle(height: 1.6)),
+        Text(_status ?? 'بننشئ طلب الدفع...', style: const TextStyle(height: 1.6)),
       ]);
     }
-    // transfer
+    if (_step == _Step.order) return _orderBody();
+    return _pickBody();
+  }
+
+  Widget _pickBody() {
+    final t = widget.tier;
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(
+        'الشريحة: ${_students(t)} طالب / ${_gbLabel(_gb(t))} جيجا. المبلغ النهائي من فاتورة السيرفر ويشمل أي إضافات سارية على المجموعة.',
+        style: const TextStyle(height: 1.7, fontSize: 13),
+      ),
+      const SizedBox(height: 12),
+      const Text('طريقة الدفع', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+      const SizedBox(height: 8),
+      if (_loadingMethods)
+        const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Center(child: CircularProgressIndicator()))
+      else if (_methodsError != null) ...[
+        Text(_methodsError!, style: const TextStyle(fontSize: 12.5, color: Color(0xFFDC2626), height: 1.6)),
+        const SizedBox(height: 6),
+        OutlinedButton(onPressed: _loadMethods, child: const Text('إعادة المحاولة')),
+      ] else
+        PaymentMethodPicker(
+          methods: _methods,
+          value: _methodId,
+          onChanged: (id) => setState(() => _methodId = id),
+        ),
+      const SizedBox(height: 4),
+      TextField(
+        controller: _phone,
+        keyboardType: TextInputType.phone,
+        textDirection: TextDirection.ltr,
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+\s-]'))],
+        decoration: const InputDecoration(
+          labelText: 'رقم الحساب/الهاتف الذي سيتم التحويل منه *',
+          hintText: '01xxxxxxxxx',
+        ),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+      ),
+      if (_error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), height: 1.6, fontWeight: FontWeight.w700)),
+        ),
+      const SizedBox(height: 10),
+      const Text(
+        'اضغط «تأكيد» أولًا ثم حوّل المبلغ بالضبط. رقم العملية لا يُقبل مرتين، والاشتراك يتفعل مرة واحدة.',
+        style: TextStyle(fontSize: 12, height: 1.6, color: Color(0xFF15803D), fontWeight: FontWeight.w700),
+      ),
+    ]);
+  }
+
+  Widget _orderBody() {
+    final order = _order;
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (order != null && order.amount != null)
         Text('المبلغ: ${_money(order.amount!)} ج.م', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
@@ -551,15 +674,15 @@ class _PayDialogState extends State<_PayDialog> {
   }
 
   List<Widget> _actions() {
-    if (_step == _Step.choose) {
+    if (_step == _Step.busy) return const [SizedBox.shrink()];
+    if (_step == _Step.pick) {
       return [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
-        OutlinedButton(onPressed: _payWallet, child: const Text('الدفع من المحفظة')),
-        FilledButton(onPressed: _createOrder, child: const Text('الدفع بالتحويل')),
+        FilledButton(
+          onPressed: (_loadingMethods || _methods.isEmpty) ? null : _confirm,
+          child: const Text('تأكيد طلب الدفع'),
+        ),
       ];
-    }
-    if (_step == _Step.walletBusy) {
-      return const [SizedBox.shrink()];
     }
     if (_activated) {
       return [FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('تمام'))];
@@ -575,7 +698,7 @@ class _PayDialogState extends State<_PayDialog> {
               _order = null;
               _uploads = 0;
               _status = null;
-              _step = _Step.choose;
+              _step = _Step.pick;
             });
           },
           child: const Text('إنشاء طلب جديد'),

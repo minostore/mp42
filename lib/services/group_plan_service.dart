@@ -109,14 +109,29 @@ class GroupPlanService {
     }
   }
 
-  /// إنشاء طلب تحويل لاشتراك المجموعة (اشتراك جديد أو تجديد أو تغيير شريحة).
-  Future<GroupPlanOrder> createOrder({required String groupId, required String planId}) async {
+  /// إنشاء طلب دفع على بوابة المنصة لاشتراك المجموعة (اشتراك جديد أو تجديد أو
+  /// تغيير شريحة). `paymentMethod` هو معرّف مستند paymentMethods زي ما هو،
+  /// و`phone` رقم الحساب/الهاتف اللي هيتم التحويل منه. السيرفر بيرفض 'balance'
+  /// (المحفظة لها زرها ونداء subscribeGroup/upgradeGroupPlan).
+  Future<GroupPlanOrder> createOrder({
+    required String groupId,
+    required String planId,
+    required String paymentMethod,
+    required String phone,
+  }) async {
     if (groupId.trim().isEmpty || planId.trim().isEmpty) {
       throw ArgumentError('createGroupSubscriptionOrder محتاج groupId و planId');
     }
-    final res = await _fn
-        .httpsCallable('createGroupSubscriptionOrder')
-        .call<Map<String, dynamic>>({'groupId': groupId, 'planId': planId});
+    if (paymentMethod.trim().isEmpty) {
+      throw ArgumentError('createGroupSubscriptionOrder محتاج paymentMethod');
+    }
+    final res = await _fn.httpsCallable('createGroupSubscriptionOrder').call<Map<String, dynamic>>({
+      'groupId': groupId,
+      'planId': planId,
+      'paymentMethod': paymentMethod,
+      'phone': phone.trim(),
+      'source': 'app',
+    });
     final d = Map<String, dynamic>.from(res.data);
     final accounts = <PaymentAccount>[];
     final rawAccounts = d['accounts'];
