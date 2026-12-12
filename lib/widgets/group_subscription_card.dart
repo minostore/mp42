@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/api_functions.dart';
 import '../services/course_groups_service.dart';
@@ -24,7 +27,7 @@ class GroupSubscriptionCard extends StatefulWidget {
   State<GroupSubscriptionCard> createState() => _GroupSubscriptionCardState();
 }
 
-class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> {
+class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> with WidgetsBindingObserver {
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -34,18 +37,120 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> {
   int _discountPct = 0;
   int _seenRevision = 0;
 
+  /// بوابة الدفع: بعد ما المستخدم يرجع للتطبيق بنجدد الحالة لحد ما الاشتراك يتفعّل.
+  bool _awaitingGateway = false;
+  String _pendingPlanId = '';
+
   @override
   void initState() {
     super.initState();
     _seenRevision = groupUsageRevision.value;
     groupUsageRevision.addListener(_onRevision);
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     groupUsageRevision.removeListener(_onRevision);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // رجع من صفحة البوابة: نحدّث الكارت ونستمر في المتابعة لحد ما التفعيل يوصل.
+    if (state == AppLifecycleState.resumed && _awaitingGateway) {
+      _awaitGatewayResult();
+    }
+  }
+
+  /// متابعة نتيجة الدفع: قراءة الحالة من السيرفر كل 5 ثواني لحد دقيقتين،
+  /// والتفعيل بيتحقق على السيرفر (مفيش أي تفعيل محلي).
+  Future<void> _awaitGatewayResult() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _msg = null;
+    });
+    final wanted = _pendingPlanId;
+    var activated = false;
+    for (var i = 0; i < 24; i++) {
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!mounted) return;
+      try {
+        final sub = await GroupPlanService.instance.subscription(widget.groupId);
+        if (!mounted) return;
+        setState(() => _sub = sub);
+        final planNow = _isTrial ? '' : (_subMap['planId'] ?? '').toString();
+        if (planNow.isNotEmpty && (wanted.isEmpty || planNow == wanted)) {
+          activated = true;
+          break;
+        }
+      } catch (_) {
+        // نكمل المحاولات؛ ممكن السيرفر لسه بيأكد الدفعة.
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _awaitingGateway = false;
+      if (activated) _pendingPlanId = '';
+    });
+    if (activated) {
+      bumpGroupUsage();
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تفعيل الاشتراك بعد الدفع.')));
+    } else {
+      setState(() => _msg = 'لسه مفيش تأكيد للدفع من السيرفر. لو الدفع تم، اضغط «تحديث» بعد شوية.');
+    }
+  }
+
+  /// فتح بوابة المنصة لطلب اشتراك: إنشاء الطلب على السيرفر ثم فتح رابط التحويل.
+  Future<void> _payWithGateway(Map<String, dynamic> t) async {
+    final planId = (t['id'] ?? '').toString();
+    if (planId.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _msg = null;
+    });
+    try {
+      final order = await GroupPlanService.instance.createOrder(groupId: widget.groupId, planId: planId);
+      if (!mounted) return;
+      if (!order.hasUrl) {
+        setState(() {
+          _busy = false;
+          _msg = order.raw['message'] != null
+              ? order.raw['message'].toString()
+              : 'السيرفر أنشأ الطلب لكن مفيش رابط دفع في الرد. كلّم الدعم.';
+        });
+        return;
+      }
+      _pendingPlanId = planId;
+      _awaitingGateway = true;
+      setState(() => _busy = false);
+      final ok = await launchUrl(Uri.parse(order.redirectUrl), mode: LaunchMode.inAppBrowserView);
+      if (!mounted) return;
+      if (!ok) {
+        setState(() {
+          _awaitingGateway = false;
+          _msg = 'تعذر فتح صفحة الدفع. جرّب تاني.';
+        });
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('كمّل الدفع في الصفحة. لما ترجع للتطبيق هنجدد حالة الاشتراك تلقائيًا.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      if (await showIdentityRequiredIfNeeded(context, e)) return;
+      setState(() {
+        _busy = false;
+        _awaitingGateway = false;
+        _msg = e is FirebaseFunctionsException
+            ? ((e.message ?? '').trim().isEmpty ? 'تعذر إنشاء طلب الدفع (الرمز: ${e.code})' : e.message!.trim())
+            : '$e';
+      });
+    }
   }
 
   void _onRevision() {
@@ -153,22 +258,27 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> {
     final label = '${_students(t)} طالب / ${_gbLabel(_gb(t))} جيجا';
     final priceLabel = '${_money(_price(t))} جنيه';
     final body = !hasCurrent
-        ? 'هيبدأ اشتراك شهري على شريحة $label بسعر $priceLabel. المبلغ النهائي بيحدده السيرفر ويتخصم من محفظتك الآن.'
+        ? 'هيبدأ اشتراك شهري على شريحة $label بسعر $priceLabel. المبلغ النهائي بيحدده السيرفر.'
         : isCurrent
-            ? 'هيتجدد نفس الشريحة ($label). لو الاشتراك ساري، الشهر الجديد يبدأ بعد نهاية الفترة الحالية؛ ولو منتهي أو في فترة سماح يبدأ من الآن. المبلغ بيحدده السيرفر ويتخصم من محفظتك الآن.'
-            : 'الشريحة الجديدة: $label بسعر $priceLabel. سيتم إيقاف العمل بالشريحة الحالية مع إلغاء الأيام المتبقية منها، ويبدأ الشهر الجديد من اليوم. المبلغ بيحدده السيرفر ويتخصم من محفظتك الآن.';
-    final ok = await showDialog<bool>(
+            ? 'هيتجدد نفس الشريحة ($label). لو الاشتراك ساري، الشهر الجديد يبدأ بعد نهاية الفترة الحالية؛ ولو منتهي أو في فترة سماح يبدأ من الآن. المبلغ بيحدده السيرفر.'
+            : 'الشريحة الجديدة: $label بسعر $priceLabel. سيتم إيقاف العمل بالشريحة الحالية مع إلغاء الأيام المتبقية منها، ويبدأ الشهر الجديد من اليوم. المبلغ بيحدده السيرفر.';
+    final choice = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(!hasCurrent ? 'بدء الاشتراك' : isCurrent ? 'تجديد الاشتراك' : 'تغيير الشريحة'),
-        content: Text(body),
+        content: Text('$body\n\nاختار طريقة الدفع: البطاقة عبر بوابة المنصة، أو رصيد محفظتك.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(!hasCurrent ? 'اشترك' : isCurrent ? 'جدّد' : 'تأكيد')),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+          OutlinedButton(onPressed: () => Navigator.pop(c, 'wallet'), child: const Text('الدفع من المحفظة')),
+          FilledButton(onPressed: () => Navigator.pop(c, 'gateway'), child: const Text('الدفع بالبطاقة')),
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (choice == null || !mounted) return;
+    if (choice == 'gateway') {
+      await _payWithGateway(t);
+      return;
+    }
     setState(() {
       _busy = true;
       _msg = null;

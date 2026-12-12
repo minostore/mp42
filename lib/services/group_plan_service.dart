@@ -1,5 +1,15 @@
 import 'api_functions.dart';
 
+/// طلب دفع على بوابة المنصة: المعرّف ورابط التحويل كما يرجّعهما السيرفر.
+/// أسماء الحقول بتتقرأ باحتياطي لأن عقد البوابة الجديد لسه مش موثّق عندي بالحرف.
+class GroupPlanOrder {
+  final String orderId;
+  final String redirectUrl;
+  final Map<String, dynamic> raw;
+  const GroupPlanOrder({this.orderId = '', this.redirectUrl = '', this.raw = const <String, dynamic>{}});
+  bool get hasUrl => redirectUrl.startsWith('http');
+}
+
 /// نتيجة تحصيل اشتراك المجموعة: كل الأرقام من رد السيرفر زي ما هي.
 class GroupPlanCharge {
   final double? price;
@@ -36,6 +46,30 @@ class GroupPlanService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// إنشاء طلب دفع على بوابة المنصة (بطاقة/محفظة إلكترونية) — السيرفر بيرجّع رابط التحويل.
+  Future<GroupPlanOrder> createOrder({required String groupId, required String planId}) async {
+    if (groupId.trim().isEmpty || planId.trim().isEmpty) {
+      throw ArgumentError('createGroupSubscriptionOrder محتاج groupId و planId');
+    }
+    final res = await _fn
+        .httpsCallable('createGroupSubscriptionOrder')
+        .call<Map<String, dynamic>>({'groupId': groupId, 'planId': planId});
+    final d = Map<String, dynamic>.from(res.data);
+    String pick(List<String> keys) {
+      for (final k in keys) {
+        final v = (d[k] ?? '').toString().trim();
+        if (v.isNotEmpty) return v;
+      }
+      return '';
+    }
+
+    return GroupPlanOrder(
+      orderId: pick(['orderId', 'id', 'paymentId', 'order_id']),
+      redirectUrl: pick(['redirectUrl', 'paymentUrl', 'checkoutUrl', 'invoiceUrl', 'gatewayUrl', 'url']),
+      raw: d,
+    );
   }
 
   /// اشتراك جديد أو تجديد نفس الشريحة.
