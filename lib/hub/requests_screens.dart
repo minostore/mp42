@@ -915,6 +915,8 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         'description': _desc.text.trim(),
         'goal': _goal.text.trim(),
         ..._choice.toFields(),
+        // السيرفر بيقرا القسم المخصص باسم categoryOther (والويب بيكتبه كده).
+        if (_choice.custom.trim().isNotEmpty) 'categoryOther': _choice.custom.trim(),
         'meetingTime': webDateTime(_when!),
         'originalAmount': price,
         'amount': price,
@@ -925,10 +927,17 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         'createdAt': DateTime.now().toIso8601String(),
     };
     try {
-      await HttpsCallable(kCreateRequestFn).call<Map<String, dynamic>>(payload);
+      final res = await HttpsCallable(kCreateRequestFn).call<Map<String, dynamic>>(payload);
+      final data = Map<String, dynamic>.from(res.data);
+      final requestId = (data['requestId'] ?? '').toString().trim();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الإرسال! سيتم مراجعة طلبك ونشره خلال دقائق')));
-      context.pop();
+      // السيرفر بيرجّع رقم الطلب؛ بنفتحه على طول بدل أي قراءة إضافية.
+      if (requestId.isNotEmpty) {
+        context.pushReplacement('/requests/$requestId');
+      } else {
+        context.pop();
+      }
     } on FirebaseFunctionsException catch (e) {
       // رسالة السيرفر زي ما هي (رفض أرضية أو تحقق)، ومفيش أي كتابة محلية بديلة.
       final msg = (e.message ?? '').trim();
