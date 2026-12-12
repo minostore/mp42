@@ -109,8 +109,12 @@ class LiveSessionService {
 
   static int? _int(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}');
 
-  Future<LiveSessionCredit> credit() async {
-    final res = await HttpsCallable('getLiveSessionCredit').call<Map<String, dynamic>>({});
+  /// رصيد المجموعة: السيرفر بيقرا groupId من الطلب، فممنوع نبعته فاضي.
+  Future<LiveSessionCredit> credit({required String groupId}) async {
+    if (groupId.trim().isEmpty) {
+      throw ArgumentError('getLiveSessionCredit محتاج groupId');
+    }
+    final res = await HttpsCallable('getLiveSessionCredit').call<Map<String, dynamic>>({'groupId': groupId});
     return LiveSessionCredit.fromMap(Map<String, dynamic>.from(res.data));
   }
 
@@ -121,6 +125,9 @@ class LiveSessionService {
     required bool recording,
     required int hours,
   }) async {
+    if (groupId.trim().isEmpty) {
+      throw ArgumentError('bookLiveSession محتاج groupId');
+    }
     try {
       final res = await HttpsCallable('bookLiveSession').call<Map<String, dynamic>>({
         'groupId': groupId,
@@ -158,6 +165,9 @@ class LiveSessionService {
     required bool endedEarly,
     required bool fullDuration,
   }) async {
+    if (bookingId.trim().isEmpty) {
+      throw ArgumentError('endLiveSession محتاج bookingId');
+    }
     final res = await HttpsCallable('endLiveSession').call<Map<String, dynamic>>({
       'bookingId': bookingId,
       'attendeesActual': attendeesActual,
@@ -176,6 +186,9 @@ class LiveSessionService {
 
   /// تحويل الحجز لـ«قيد المراجعة» عند تأخر الدفع.
   Future<String> markInReview(String bookingId) async {
+    if (bookingId.trim().isEmpty) {
+      throw ArgumentError('markLiveSessionInReview محتاج bookingId');
+    }
     final res = await HttpsCallable('markLiveSessionInReview').call<Map<String, dynamic>>({'bookingId': bookingId});
     final d = Map<String, dynamic>.from(res.data);
     return (d['text'] ?? d['message'] ?? '').toString();

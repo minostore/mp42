@@ -43,12 +43,19 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
   }
 
   Future<void> _load() async {
+    if (widget.groupId.trim().isEmpty) {
+      setState(() {
+        _loading = false;
+        _error = 'تعذر تحديد المجموعة اللي الجلسة تابعة لها. ارجع للمجموعة وافتح رصيد الجلسات منها.';
+      });
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final c = await LiveSessionService.instance.credit();
+      final c = await LiveSessionService.instance.credit(groupId: widget.groupId);
       if (!mounted) return;
       setState(() {
         _credit = c;

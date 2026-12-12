@@ -20,6 +20,25 @@ import 'hub_common.dart';
 
 final _db = FirebaseFirestore.instance;
 
+/// رسالة تحميل بتقول المجموعة (Collection) والعملية والسبب بدل رسالة عامة.
+String _loadError(Object? e, {required String collection, required String operation}) {
+  final t = '${e ?? ''}';
+  final head = 'تعذر $operation من مجموعة $collection';
+  if (t.contains('permission-denied')) {
+    return '$head: لا توجد صلاحية قراءة (permission-denied).\n$t';
+  }
+  if (t.contains('failed-precondition') || t.contains('index')) {
+    return '$head: الاستعلام محتاج فهرس في Firestore (failed-precondition).\n$t';
+  }
+  if (t.contains('unavailable') || t.contains('network')) {
+    return '$head: تعذر الاتصال بالخدمة (unavailable).\n$t';
+  }
+  if (t.contains('unauthenticated')) {
+    return '$head: الجلسة منتهية، سجّل الدخول من جديد (unauthenticated).\n$t';
+  }
+  return '$head.\n$t';
+}
+
 // ======================= تصفح المفهمين =======================
 class MufhemsScreen extends StatefulWidget {
   final bool embedded;
@@ -57,7 +76,7 @@ class _MufhemsScreenState extends State<MufhemsScreen> {
           child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: _db.collection('users').where(Filter.or(Filter('role', isEqualTo: 'mufhem'), Filter('mode', isEqualTo: 'mofahhem'))).snapshots(),
             builder: (context, snap) {
-              if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: friendlyError(snap.error));
+              if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: _loadError(snap.error, collection: 'users', operation: 'تحميل قائمة المفهمين'));
               if (!snap.hasData) return const Center(child: CircularProgressIndicator());
               final docs = snap.data!.docs.where((d) {
                 final m = d.data();
@@ -200,7 +219,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: _db.collection('portfolio').where('status', isEqualTo: 'approved').snapshots(),
         builder: (context, snap) {
-          if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: friendlyError(snap.error));
+          if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: _loadError(snap.error, collection: 'portfolio', operation: 'تحميل أعمال المفهمين'));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final all = snap.data!.docs.where((d) => !(_viewer?.hides(_genders[(d.data()['mufhemId'] ?? '').toString()] ?? '') ?? false)).toList()
             ..sort((a, b) => (parseDate(b['createdAt']) ?? DateTime(2000)).compareTo(parseDate(a['createdAt']) ?? DateTime(2000)));
