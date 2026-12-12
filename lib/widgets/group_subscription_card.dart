@@ -14,7 +14,11 @@ import 'identity_gate.dart';
 /// الدفع من المحفظة فقط حاليًا، ورسالة السيرفر بتظهر بنصها.
 class GroupSubscriptionCard extends StatefulWidget {
   final String groupId;
-  const GroupSubscriptionCard({super.key, required this.groupId});
+
+  /// بيانات جاهزة للاختبارات واللقطات بدل الشبكة (زي previewCredit في شاشة رصيد الجلسات).
+  final Map<String, dynamic>? previewSubscription;
+  final List<Map<String, dynamic>>? previewTiers;
+  const GroupSubscriptionCard({super.key, required this.groupId, this.previewSubscription, this.previewTiers});
 
   @override
   State<GroupSubscriptionCard> createState() => _GroupSubscriptionCardState();
@@ -51,7 +55,7 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> {
   }
 
   Future<void> _load() async {
-    if (widget.groupId.trim().isEmpty) {
+    if (widget.previewSubscription == null && widget.groupId.trim().isEmpty) {
       setState(() {
         _loading = false;
         _error = 'تعذر تحديد المجموعة. افتح الكارت من داخل المجموعة.';
@@ -63,12 +67,13 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> {
       _error = null;
     });
     try {
-      final sub = await GroupPlanService.instance.subscription(widget.groupId);
-      final pricing = await GroupPlanService.instance.pricing();
+      final sub = widget.previewSubscription ?? await GroupPlanService.instance.subscription(widget.groupId);
+      final pricing = widget.previewTiers != null ? null : await GroupPlanService.instance.pricing();
       final p = pricing?['pricing'];
-      final tiers = (p is Map && p['tiers'] is List)
-          ? (p['tiers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-          : <Map<String, dynamic>>[];
+      final tiers = widget.previewTiers ??
+          ((p is Map && p['tiers'] is List)
+              ? (p['tiers'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+              : <Map<String, dynamic>>[]);
       final disc = (pricing != null && pricing['nextGroupDiscountPct'] is num) ? (pricing['nextGroupDiscountPct'] as num).toInt() : 0;
       if (!mounted) return;
       setState(() {
