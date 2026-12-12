@@ -4,7 +4,10 @@ import 'package:go_router/go_router.dart';
 import '../services/auth_service.dart';
 import '../services/firestore_service.dart';
 import '../services/owner_profile_service.dart';
+import '../services/app_update_service.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'edit_owner_name_screen.dart';
+import 'app_update_screen.dart';
 import '../models/user_profile.dart';
 import '../theme/app_theme.dart';
 import '../widgets/user_avatar.dart';
@@ -75,6 +78,8 @@ class AccountTab extends StatelessWidget {
               ),
               // تعديل الاسم للمالك بس، وبيطلب كلمة المرور قبل الحفظ.
               const _OwnerNameTile(),
+              // فحص التحديث يدويًا: بيشتغل حتى لو المستخدم كان «تخطى» التحديث قبل كده.
+              const _CheckUpdateTile(),
               if (isMofahhem)
                 ListTile(
                   leading: const Icon(Icons.dashboard_outlined),
@@ -187,6 +192,55 @@ class _OwnerNameTile extends StatelessWidget {
           },
         );
       },
+    );
+  }
+}
+
+/// «تحقق من التحديث»: فحص فوري وبيوضح النتيجة أو سبب الفشل بدل ما يفضل صامت.
+class _CheckUpdateTile extends StatefulWidget {
+  const _CheckUpdateTile();
+
+  @override
+  State<_CheckUpdateTile> createState() => _CheckUpdateTileState();
+}
+
+class _CheckUpdateTileState extends State<_CheckUpdateTile> {
+  bool _busy = false;
+
+  Future<void> _run() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      final u = await AppUpdateService.instance.checkNow();
+      if (!mounted) return;
+      if (u != null) {
+        await navigator.push(MaterialPageRoute(builder: (_) => AppUpdateScreen(update: u)));
+        return;
+      }
+      final info = await PackageInfo.fromPlatform();
+      final err = AppUpdateService.lastError;
+      messenger.showSnackBar(SnackBar(
+        content: Text(err == null ? 'أنت على آخر إصدار (${info.version}).' : 'تعذر فحص التحديث: $err'),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('تعذر فحص التحديث: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.system_update_alt),
+      title: const Text('تحقق من التحديث'),
+      subtitle: const Text('يفحص آخر إصدار منشور فورًا'),
+      trailing: _busy
+          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+          : const Icon(Icons.chevron_left),
+      onTap: _busy ? null : _run,
     );
   }
 }
