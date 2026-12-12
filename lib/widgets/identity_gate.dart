@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../hub/hub_common.dart';
 import '../services/api_functions.dart';
 
 /// بوابة استباقية: قبل فتح أي إجراء محمي (إنشاء مجموعة / رفع كورس / تقديم عرض) نتأكد من حالة التوثيق.
@@ -36,7 +37,16 @@ Future<bool> ensureIdentityVerified(BuildContext context, {String what = 'هذا
       icon: const Icon(Icons.badge_outlined, size: 38),
       title: const Text('توثيق الهوية من الموقع'),
       content: Text(body, textAlign: TextAlign.center, style: const TextStyle(height: 1.7)),
-      actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
+      // بند 52: الزر «توثيق الهوية» ويفتح صفحة التوثيق على المنصة في متصفح النظام.
+      actions: [
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(ctx);
+            openWebPage(context, '/verify-identity', inApp: false);
+          },
+          child: const Text('توثيق الهوية'),
+        ),
+      ],
     ),
   );
   return false;
@@ -68,7 +78,15 @@ Future<bool> showIdentityRequiredIfNeeded(BuildContext context, Object e, {bool 
       icon: const Icon(Icons.badge_outlined, size: 38),
       title: const Text('توثيق الهوية من الموقع'),
       content: const Text('لتنفيذ هذا الإجراء لازم تكون هويتك موثّقة. التوثيق بقى من موقع فهمت فقط: افتح fahemt.online/verify-identity من المتصفح بنفس حسابك، وبعد الاعتماد ارجع جرّب تاني.', textAlign: TextAlign.center, style: TextStyle(height: 1.7)),
-      actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
+      actions: [
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(ctx);
+            openWebPage(context, '/verify-identity', inApp: false);
+          },
+          child: const Text('توثيق الهوية'),
+        ),
+      ],
     ),
   );
   return true;
