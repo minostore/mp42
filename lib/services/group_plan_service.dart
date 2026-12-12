@@ -1,30 +1,91 @@
 import 'api_functions.dart';
 
-/// طلب دفع على بوابة المنصة: المعرّف ورابط التحويل كما يرجّعهما السيرفر.
-/// أسماء الحقول بتتقرأ باحتياطي لأن عقد البوابة الجديد لسه مش موثّق عندي بالحرف.
-class GroupPlanOrder {
-  final String orderId;
-  final String redirectUrl;
-  final Map<String, dynamic> raw;
-  const GroupPlanOrder({this.orderId = '', this.redirectUrl = '', this.raw = const <String, dynamic>{}});
-  bool get hasUrl => redirectUrl.startsWith('http');
+/// حساب تحويل بنكي/محفظة بيظهر للمستخدم في طلب الدفع (من السيرفر زي ما هو).
+class PaymentAccount {
+  final String label;
+  final String number;
+  const PaymentAccount({this.label = '', this.number = ''});
 }
 
-/// نتيجة تحصيل اشتراك المجموعة: كل الأرقام من رد السيرفر زي ما هي.
+/// طلب دفع اشتراك مجموعة على بوابة المنصة (تحويل + إيصال)، كما يرجّعه
+/// `createGroupSubscriptionOrder`: {ok, paymentId, orderNumber, amount, pending,
+/// status, needsReceipt, accounts:[{label, number}], paymentMethodName}.
+class GroupPlanOrder {
+  final bool ok;
+  final String paymentId;
+  final String orderNumber;
+  final num? amount;
+  final bool pending;
+  final String status;
+  final bool needsReceipt;
+  final String paymentMethodName;
+  final List<PaymentAccount> accounts;
+  final Map<String, dynamic> raw;
+  const GroupPlanOrder({
+    this.ok = false,
+    this.paymentId = '',
+    this.orderNumber = '',
+    this.amount,
+    this.pending = false,
+    this.status = '',
+    this.needsReceipt = false,
+    this.paymentMethodName = '',
+    this.accounts = const <PaymentAccount>[],
+    this.raw = const <String, dynamic>{},
+  });
+}
+
+/// نتيجة `checkPaymentStatus`: {ok, status, needsReceipt, receiptIssue, rejectReason, rejectNote}.
+class GroupPaymentStatus {
+  final bool ok;
+  final String status;
+  final bool needsReceipt;
+  final String receiptIssue;
+  final String rejectReason;
+  final String rejectNote;
+  final Map<String, dynamic> raw;
+  const GroupPaymentStatus({
+    this.ok = false,
+    this.status = '',
+    this.needsReceipt = false,
+    this.receiptIssue = '',
+    this.rejectReason = '',
+    this.rejectNote = '',
+    this.raw = const <String, dynamic>{},
+  });
+
+  bool get activated {
+    final s = status.trim().toLowerCase();
+    return ok && (s == 'active' || s == 'paid' || s == 'completed' || s == 'confirmed' || s == 'success');
+  }
+
+  bool get rejected => status.trim().toLowerCase() == 'rejected' || rejectReason.isNotEmpty;
+}
+
+/// نتيجة تحصيل اشتراك المجموعة من المحفظة: كل الأرقام من رد السيرفر زي ما هي.
 class GroupPlanCharge {
   final double? price;
+  final double? basePrice;
+  final double? addonAmount;
   final String periodEnd;
+  final String planId;
   final Map<String, dynamic> raw;
-  const GroupPlanCharge({this.price, this.periodEnd = '', this.raw = const <String, dynamic>{}});
+  const GroupPlanCharge({
+    this.price,
+    this.basePrice,
+    this.addonAmount,
+    this.periodEnd = '',
+    this.planId = '',
+    this.raw = const <String, dynamic>{},
+  });
 }
 
-/// اشتراك المجموعة: الحالة الحالية، جدول الشرائح، والتجديد أو التغيير.
+/// اشتراك المجموعة: الحالة الحالية، جدول الشرائح، الدفع بالتحويل عبر بوابة المنصة،
+/// والتجديد أو التغيير من المحفظة.
 ///
-/// الدفع حاليًا من محفظة المستخدم فقط، والمبلغ النهائي بيحدده السيرفر.
-/// **مكان بوابة التحقق بالتحويل:** لما السيرفر يضيف callable إنشاء طلب الدفع
-/// (الاسم والمدخلات هتيجي من مطوّر السيرفر)، بتتضاف هنا كـ `createTransferOrder`
-/// وترجّع بيانات التحويل، والكارت بيتصرف عليها في `_act` بدل النداء المباشر.
-/// مفيش أي مسار بطاقة في التطبيق ومش هيبقى فيه.
+/// مفيش أي رابط بوابة ولا WebView: السيرفر بيرجّع حساب التحويل ورقم الطلب،
+/// والمستخدم بيحوّل، والتطبيق بيسأل `checkPaymentStatus` لحد ما السيرفر يفعّل.
+/// مفيش أي تفعيل ولا رقم محسوب في التطبيق.
 class GroupPlanService {
   GroupPlanService._();
   static final GroupPlanService instance = GroupPlanService._();
@@ -48,7 +109,7 @@ class GroupPlanService {
     }
   }
 
-  /// إنشاء طلب دفع على بوابة المنصة (بطاقة/محفظة إلكترونية) — السيرفر بيرجّع رابط التحويل.
+  /// إنشاء طلب تحويل لاشتراك المجموعة (اشتراك جديد أو تجديد أو تغيير شريحة).
   Future<GroupPlanOrder> createOrder({required String groupId, required String planId}) async {
     if (groupId.trim().isEmpty || planId.trim().isEmpty) {
       throw ArgumentError('createGroupSubscriptionOrder محتاج groupId و planId');
@@ -57,26 +118,51 @@ class GroupPlanService {
         .httpsCallable('createGroupSubscriptionOrder')
         .call<Map<String, dynamic>>({'groupId': groupId, 'planId': planId});
     final d = Map<String, dynamic>.from(res.data);
-    String pick(List<String> keys) {
-      for (final k in keys) {
-        final v = (d[k] ?? '').toString().trim();
-        if (v.isNotEmpty) return v;
+    final accounts = <PaymentAccount>[];
+    final rawAccounts = d['accounts'];
+    if (rawAccounts is List) {
+      for (final a in rawAccounts.whereType<Map>()) {
+        final label = (a['label'] ?? '').toString();
+        final number = (a['number'] ?? '').toString();
+        if (label.isNotEmpty || number.isNotEmpty) accounts.add(PaymentAccount(label: label, number: number));
       }
-      return '';
     }
-
+    final amount = d['amount'];
     return GroupPlanOrder(
-      orderId: pick(['orderId', 'id', 'paymentId', 'order_id']),
-      redirectUrl: pick(['redirectUrl', 'paymentUrl', 'checkoutUrl', 'invoiceUrl', 'gatewayUrl', 'url']),
+      ok: d['ok'] != false,
+      paymentId: (d['paymentId'] ?? '').toString(),
+      orderNumber: (d['orderNumber'] ?? '').toString(),
+      amount: amount is num ? amount : num.tryParse('${amount ?? ''}'),
+      pending: d['pending'] == true,
+      status: (d['status'] ?? '').toString(),
+      needsReceipt: d['needsReceipt'] == true,
+      paymentMethodName: (d['paymentMethodName'] ?? '').toString(),
+      accounts: accounts,
       raw: d,
     );
   }
 
-  /// اشتراك جديد أو تجديد نفس الشريحة.
+  /// حالة الدفع بعد التحويل: السيرفر هو اللي بيأكد التفعيل.
+  Future<GroupPaymentStatus> checkStatus(String paymentId) async {
+    if (paymentId.trim().isEmpty) throw ArgumentError('checkPaymentStatus محتاج paymentId');
+    final res = await _fn.httpsCallable('checkPaymentStatus').call<Map<String, dynamic>>({'paymentId': paymentId});
+    final d = Map<String, dynamic>.from(res.data);
+    return GroupPaymentStatus(
+      ok: d['ok'] != false,
+      status: (d['status'] ?? '').toString(),
+      needsReceipt: d['needsReceipt'] == true,
+      receiptIssue: (d['receiptIssue'] ?? '').toString(),
+      rejectReason: (d['rejectReason'] ?? '').toString(),
+      rejectNote: (d['rejectNote'] ?? '').toString(),
+      raw: d,
+    );
+  }
+
+  /// اشتراك جديد أو تجديد نفس الشريحة من المحفظة.
   Future<GroupPlanCharge> subscribe({required String groupId, required String planId}) =>
       _charge('subscribeGroup', groupId: groupId, planId: planId);
 
-  /// تغيير الشريحة (ترقية أو تخفيض) — بيلغي الأيام المتبقية من الشريحة الحالية.
+  /// تغيير الشريحة (ترقية أو تخفيض) من المحفظة — بيلغي الأيام المتبقية من الشريحة الحالية.
   Future<GroupPlanCharge> upgrade({required String groupId, required String planId}) =>
       _charge('upgradeGroupPlan', groupId: groupId, planId: planId);
 
@@ -86,10 +172,13 @@ class GroupPlanService {
     }
     final res = await _fn.httpsCallable(fn).call<Map<String, dynamic>>({'groupId': groupId, 'planId': planId});
     final d = Map<String, dynamic>.from(res.data);
-    final p = d['price'] ?? d['charged'];
+    double? numOf(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
     return GroupPlanCharge(
-      price: p is num ? p.toDouble() : null,
+      price: numOf(d['price'] ?? d['charged']),
+      basePrice: numOf(d['basePrice']),
+      addonAmount: numOf(d['addonAmount']),
       periodEnd: (d['periodEnd'] ?? '').toString(),
+      planId: (d['planId'] ?? planId).toString(),
       raw: d,
     );
   }
