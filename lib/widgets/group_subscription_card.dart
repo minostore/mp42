@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/services.dart';
 
 import '../services/api_functions.dart';
 import '../services/course_groups_service.dart';
@@ -27,7 +27,7 @@ class GroupSubscriptionCard extends StatefulWidget {
   State<GroupSubscriptionCard> createState() => _GroupSubscriptionCardState();
 }
 
-class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> with WidgetsBindingObserver {
+class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> {
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -37,75 +37,8 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> with Widg
   int _discountPct = 0;
   int _seenRevision = 0;
 
-  /// بوابة الدفع: بعد ما المستخدم يرجع للتطبيق بنجدد الحالة لحد ما الاشتراك يتفعّل.
-  bool _awaitingGateway = false;
-  String _pendingPlanId = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _seenRevision = groupUsageRevision.value;
-    groupUsageRevision.addListener(_onRevision);
-    WidgetsBinding.instance.addObserver(this);
-    _load();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    groupUsageRevision.removeListener(_onRevision);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // رجع من صفحة البوابة: نحدّث الكارت ونستمر في المتابعة لحد ما التفعيل يوصل.
-    if (state == AppLifecycleState.resumed && _awaitingGateway) {
-      _awaitGatewayResult();
-    }
-  }
-
-  /// متابعة نتيجة الدفع: قراءة الحالة من السيرفر كل 5 ثواني لحد دقيقتين،
-  /// والتفعيل بيتحقق على السيرفر (مفيش أي تفعيل محلي).
-  Future<void> _awaitGatewayResult() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _msg = null;
-    });
-    final wanted = _pendingPlanId;
-    var activated = false;
-    for (var i = 0; i < 24; i++) {
-      await Future<void>.delayed(const Duration(seconds: 5));
-      if (!mounted) return;
-      try {
-        final sub = await GroupPlanService.instance.subscription(widget.groupId);
-        if (!mounted) return;
-        setState(() => _sub = sub);
-        final planNow = _isTrial ? '' : (_subMap['planId'] ?? '').toString();
-        if (planNow.isNotEmpty && (wanted.isEmpty || planNow == wanted)) {
-          activated = true;
-          break;
-        }
-      } catch (_) {
-        // نكمل المحاولات؛ ممكن السيرفر لسه بيأكد الدفعة.
-      }
-    }
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _awaitingGateway = false;
-      if (activated) _pendingPlanId = '';
-    });
-    if (activated) {
-      bumpGroupUsage();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تفعيل الاشتراك بعد الدفع.')));
-    } else {
-      setState(() => _msg = 'لسه مفيش تأكيد للدفع من السيرفر. لو الدفع تم، اضغط «تحديث» بعد شوية.');
-    }
-  }
-
-  /// فتح بوابة المنصة لطلب اشتراك: إنشاء الطلب على السيرفر ثم فتح رابط التحويل.
+  /// دفع الاشتراك بالتحويل: طلب على السيرفر، عرض حساب التحويل ورقم الطلب والمبلغ،
+  /// ثم متابعة checkPaymentStatus لحد ما السيرفر نفسه يفعّل الاشتراك.
   Future<void> _payWithGateway(Map<String, dynamic> t) async {
     final planId = (t['id'] ?? '').toString();
     if (planId.isEmpty) return;
@@ -113,44 +46,50 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> with Widg
       _busy = true;
       _msg = null;
     });
+    GroupPlanOrder order;
     try {
-      final order = await GroupPlanService.instance.createOrder(groupId: widget.groupId, planId: planId);
-      if (!mounted) return;
-      if (!order.hasUrl) {
-        setState(() {
-          _busy = false;
-          _msg = order.raw['message'] != null
-              ? order.raw['message'].toString()
-              : 'السيرفر أنشأ الطلب لكن مفيش رابط دفع في الرد. كلّم الدعم.';
-        });
-        return;
-      }
-      _pendingPlanId = planId;
-      _awaitingGateway = true;
-      setState(() => _busy = false);
-      final ok = await launchUrl(Uri.parse(order.redirectUrl), mode: LaunchMode.inAppBrowserView);
-      if (!mounted) return;
-      if (!ok) {
-        setState(() {
-          _awaitingGateway = false;
-          _msg = 'تعذر فتح صفحة الدفع. جرّب تاني.';
-        });
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('كمّل الدفع في الصفحة. لما ترجع للتطبيق هنجدد حالة الاشتراك تلقائيًا.'),
-      ));
+      order = await GroupPlanService.instance.createOrder(groupId: widget.groupId, planId: planId);
     } catch (e) {
       if (!mounted) return;
       if (await showIdentityRequiredIfNeeded(context, e)) return;
       setState(() {
         _busy = false;
-        _awaitingGateway = false;
         _msg = e is FirebaseFunctionsException
             ? ((e.message ?? '').trim().isEmpty ? 'تعذر إنشاء طلب الدفع (الرمز: ${e.code})' : e.message!.trim())
             : '$e';
       });
+      return;
     }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (order.paymentId.isEmpty) {
+      setState(() => _msg = 'السيرفر أنشأ الطلب من غير رقم دفع. كلّم الدعم.');
+      return;
+    }
+    final paid = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => _TransferDialog(order: order, planId: planId),
+    );
+    if (paid == true && mounted) {
+      bumpGroupUsage();
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تفعيل الاشتراك.')));
+      await _load();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _seenRevision = groupUsageRevision.value;
+    groupUsageRevision.addListener(_onRevision);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    groupUsageRevision.removeListener(_onRevision);
+    super.dispose();
   }
 
   void _onRevision() {
@@ -435,6 +374,155 @@ class _GroupSubscriptionCardState extends State<GroupSubscriptionCard> with Widg
           ],
         ]),
       ),
+    );
+  }
+}
+
+/// حوار التحويل: المبلغ ورقم الطلب وحساب التحويل، ثم متابعة حالة الدفع من السيرفر.
+class _TransferDialog extends StatefulWidget {
+  final GroupPlanOrder order;
+  final String planId;
+  const _TransferDialog({required this.order, required this.planId});
+
+  @override
+  State<_TransferDialog> createState() => _TransferDialogState();
+}
+
+class _TransferDialogState extends State<_TransferDialog> {
+  bool _checking = false;
+  String? _status;
+  bool _activated = false;
+  bool _rejected = false;
+
+  static String _money(num v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+
+  Future<void> _check() async {
+    if (_checking || _activated) return;
+    setState(() {
+      _checking = true;
+      _status = 'بنتحقق من التحويل...';
+    });
+    for (var i = 0; i < 24; i++) {
+      try {
+        final st = await GroupPlanService.instance.checkStatus(widget.order.paymentId);
+        if (!mounted) return;
+        if (st.activated) {
+          setState(() {
+            _activated = true;
+            _checking = false;
+            _status = 'تم تأكيد الدفع وتفعيل الاشتراك.';
+          });
+          return;
+        }
+        if (st.rejected) {
+          setState(() {
+            _rejected = true;
+            _checking = false;
+            final why = [st.rejectReason, st.rejectNote].where((e) => e.trim().isNotEmpty).join(' — ');
+            _status = why.isEmpty ? 'الدفع مرفوض. راجع بيانات التحويل.' : 'الدفع مرفوض: $why';
+          });
+          return;
+        }
+        setState(() {
+          _status = st.needsReceipt
+              ? 'التحويل وصل ومحتاج إيصال. ارفع صورة الإيصال من صفحة المنصة ثم اضغط تحقق من الدفع.'
+              : 'لسه مفيش تأكيد من السيرفر... (${i + 1}/24)';
+        });
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _status = e is FirebaseFunctionsException
+            ? ((e.message ?? '').trim().isEmpty ? 'تعذر التحقق (الرمز: ${e.code})' : e.message!.trim())
+            : 'تعذر التحقق: $e');
+      }
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!mounted) return;
+    }
+    if (mounted) {
+      setState(() {
+        _checking = false;
+        _status = 'لسه مفيش تأكيد. لو حوّلت، جرّب «تحقق من الدفع» تاني بعد شوية.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = widget.order;
+    return AlertDialog(
+      title: const Text('الدفع بالتحويل'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (o.amount != null)
+            Text('المبلغ: ${_money(o.amount!)} ج.م', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          if (o.orderNumber.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(child: Text('رقم الطلب: ${o.orderNumber}', textDirection: TextDirection.ltr)),
+              IconButton(
+                tooltip: 'نسخ رقم الطلب',
+                icon: const Icon(Icons.copy, size: 18),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: o.orderNumber));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم نسخ رقم الطلب')));
+                },
+              ),
+            ]),
+          ],
+          if (o.paymentMethodName.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text('طريقة الدفع: ${o.paymentMethodName}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          ],
+          const SizedBox(height: 10),
+          if (o.accounts.isEmpty)
+            const Text('مفيش حساب تحويل في الرد. كلّم الدعم.', style: TextStyle(color: Color(0xFFDC2626)))
+          else ...[
+            const Text('حوّل المبلغ على الحساب ده:', style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            for (final a in o.accounts)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(color: AppColors.paperDim, borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      if (a.label.isNotEmpty) Text(a.label, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+                      Text(a.number, textDirection: TextDirection.ltr, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ]),
+                  ),
+                  IconButton(
+                    tooltip: 'نسخ',
+                    icon: const Icon(Icons.copy, size: 18),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: a.number));
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم نسخ الحساب')));
+                    },
+                  ),
+                ]),
+              ),
+          ],
+          const SizedBox(height: 6),
+          const Text('بعد التحويل اضغط «تحقق من الدفع». التفعيل بيتم على السيرفر بعد مطابقة التحويل.',
+              style: TextStyle(fontSize: 12, color: AppColors.muted, height: 1.6)),
+          if (_status != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(_status!,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.6,
+                    fontWeight: FontWeight.w700,
+                    color: _activated ? const Color(0xFF15803D) : (_rejected ? const Color(0xFFDC2626) : AppColors.muted),
+                  )),
+            ),
+          if (_checking) const Padding(padding: EdgeInsets.only(top: 10), child: LinearProgressIndicator(minHeight: 3)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: _checking ? null : () => Navigator.pop(context, _activated), child: Text(_activated ? 'تمام' : 'إغلاق')),
+        if (!_activated)
+          FilledButton(onPressed: _checking ? null : _check, child: Text(_rejected ? 'تحقق تاني' : 'تحقق من الدفع')),
+      ],
     );
   }
 }
