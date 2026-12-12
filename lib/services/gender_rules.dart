@@ -1,4 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+
+import 'public_profiles_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 /// قاعدة الجنس في الاستفهامات: الذكر لا يقدّم عرضًا لمستفهمة، والأنثى لا تقدّم عرضًا لمستفهم،
@@ -55,20 +57,15 @@ class GenderRules {
   }
 
   /// خريطة uid → جنس لكل المفهمين لفلترة قوائم الأعمال.
-  /// استعلامان مفردان ودمج في العميل: OR على حقلين محتاج فهرس مركّب، والدمج هنا بيشيل
-  /// الحاجة للفهرس ويشتغل على أي مشروع.
+  /// من السيرفر عبر getPublicProfiles لأن قواعد /users/{id} مالك-أو-أدمن فأي استعلام
+  /// من مستخدم عادي بيترفض permission-denied.
   static Future<Map<String, String>> mufhemGenders() async {
-    final col = FirebaseFirestore.instance.collection('users');
-    final snaps = await Future.wait([
-      col.where('role', isEqualTo: 'mufhem').get(),
-      col.where('mode', isEqualTo: 'mofahhem').get(),
-    ]);
+    final profiles = await PublicProfilesService.instance.byRole('mufhem');
     final genders = <String, String>{};
-    for (final snap in snaps) {
-      for (final d in snap.docs) {
-        final g = normalize((d.data()['gender'] ?? '').toString());
-        if (g.isNotEmpty) genders[d.id] = g;
-      }
+    for (final m in profiles) {
+      final id = (m['id'] ?? '').toString();
+      final g = normalize((m['gender'] ?? '').toString());
+      if (id.isNotEmpty && g.isNotEmpty) genders[id] = g;
     }
     return genders;
   }
