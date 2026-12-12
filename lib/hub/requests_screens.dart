@@ -785,6 +785,10 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
 }
 
 // ======================= طرح استفهام جديد =======================
+/// اسم دالة إنشاء الاستفهام على السيرفر. الاسم ده هو اللي بيرد 401 بدون توكن
+/// (createIstihfamRequest بحرف h قبل f بيرد 404).
+const String kCreateRequestFn = 'createIstifhamRequest';
+
 class CreateRequestScreen extends StatefulWidget {
   const CreateRequestScreen({super.key, this.previewPricing});
   /// جدول أسعار جاهز للعرض في اللقطات/الاختبارات بدون شبكة.
@@ -892,9 +896,8 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
       return;
     }
     setState(() => _saving = true);
-    // نفس الحقول في الحالتين: نداء createIstihfamRequest (المسار المعتمد على السيرفر)،
-    // ولو الدالة لسه مش منشورة على نسخة المنصة (not-found) نكتب مباشرة على Firestore
-    // بنفس الحقول عشان الطلب ما يضيعش.
+    // الطلب بيتكتب على السيرفر بس. مفيش كتابة مباشرة على Firestore: لو الدالة رفضت
+    // أو مش موجودة، الطلب ما يتعملش والرسالة بتظهر للمستخدم.
     final payload = <String, dynamic>{
         // نوع الجلسة ومدتها وأرضيتها من جدول السيرفر — الاختيار ما يتغيرش بعد الإرسال.
         'sessionType': _sessionType,
@@ -922,17 +925,14 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         'createdAt': DateTime.now().toIso8601String(),
     };
     try {
-      try {
-        await HttpsCallable('createIstihfamRequest').call<Map<String, dynamic>>(payload);
-      } on FirebaseFunctionsException catch (e) {
-        final missing = e.code == 'not-found' && (e.message ?? '').contains('غير موجودة');
-        if (!missing) rethrow;
-        debugPrint('createIstifhamRequest غير منشورة على السيرفر بعد؛ الكتابة مباشرة على Firestore بنفس الحقول.');
-        await _istifhams.add(payload);
-      }
+      await HttpsCallable(kCreateRequestFn).call<Map<String, dynamic>>(payload);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الإرسال! سيتم مراجعة طلبك ونشره خلال دقائق')));
       context.pop();
+    } on FirebaseFunctionsException catch (e) {
+      // رسالة السيرفر زي ما هي (رفض أرضية أو تحقق)، ومفيش أي كتابة محلية بديلة.
+      final msg = (e.message ?? '').trim();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg.isEmpty ? 'فشل إرسال الطلب. جرب تاني.' : msg)));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل إرسال الطلب: $e')));
     } finally {
