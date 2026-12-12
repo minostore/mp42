@@ -9,6 +9,8 @@ import '../data/categories_tree.dart';
 import '../services/gender_rules.dart';
 import '../services/offer_rules.dart';
 import '../services/offers_service.dart';
+import '../services/pricing_service.dart';
+import '../widgets/session_choice_fields.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
@@ -471,7 +473,11 @@ class RequestDetailScreen extends StatelessWidget {
 // ======================= تقديم عرض =======================
 class MakeOfferScreen extends StatefulWidget {
   final String requestId;
-  const MakeOfferScreen({super.key, required this.requestId});
+  /// جدول أسعار جاهز للقطات/الاختبارات بدون شبكة.
+  final SessionPricing? previewPricing;
+  /// مستند الاستفهام جاهز للقطات/الاختبارات بدل الاشتراك على Firestore.
+  final Map<String, dynamic>? previewRequest;
+  const MakeOfferScreen({super.key, required this.requestId, this.previewPricing, this.previewRequest});
   @override
   State<MakeOfferScreen> createState() => _MakeOfferScreenState();
 }
@@ -483,11 +489,11 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
   bool _saving = false;
   String? _existingId;
   bool _loaded = false;
-  bool _priceReady = false;
-  /// ميزانية المستفهم كما هي محفوظة في مستند الاستفهام (قيمة السيرفر، مش محسوبة في التطبيق).
-  double? _budget;
-
-  double get _minPrice => minOfferPrice(_budget);
+  /// جدول الأسعار من السيرفر: النوع والمدة والأرضية.
+  SessionPricing? _pricing;
+  bool _pricingLoading = true;
+  String _type = '';
+  int? _duration;
 
   static String _money(num v) => moneyText(v);
 
@@ -495,6 +501,51 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
   void initState() {
     super.initState();
     _loadExisting();
+    final preview = widget.previewPricing;
+    if (preview != null) {
+      _pricing = preview;
+      _pricingLoading = false;
+    } else {
+      _loadPricing();
+    }
+  }
+
+  Future<void> _loadPricing() async {
+    try {
+      final p = await PricingService.instance.sessionPricing();
+      if (!mounted) return;
+      setState(() {
+        _pricing = p;
+        _pricingLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _pricingLoading = false);
+    }
+  }
+
+  /// النوع والمدة الفعليين: اختيار المفهم، وإلا ما في الطلب، وإلا أول اختيار متاح.
+  String _effectiveType(Map<String, dynamic> req) {
+    if (_type.isNotEmpty) return _type;
+    final t = (req['sessionType'] ?? '').toString();
+    if (t.isNotEmpty) return t;
+    return _pricing?.types.isNotEmpty == true ? _pricing!.types.first.id : '';
+  }
+
+  int? _effectiveDuration(Map<String, dynamic> req) {
+    if (_duration != null) return _duration;
+    final raw = req['sessionDuration'];
+    if (raw is num) return raw.toInt();
+    final parsed = int.tryParse('$raw');
+    if (parsed != null) return parsed;
+    return _pricing?.durations.isNotEmpty == true ? _pricing!.durations.first.minutes : null;
+  }
+
+  int? _effectiveFloor(Map<String, dynamic> req) {
+    final p = _pricing;
+    final type = _effectiveType(req);
+    final dur = _effectiveDuration(req);
+    if (p == null || type.isEmpty || dur == null) return null;
+    return p.floorFor(type, dur);
   }
 
   @override
@@ -513,10 +564,7 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
         _details.text = (q.docs.first.data()['details'] ?? '').toString();
         _readyAt = parseDate(q.docs.first.data()['readyAt']);
         final a = q.docs.first.data()['amount'];
-        if (a is num) {
-          _price.text = _money(a);
-          _priceReady = true;
-        }
+        if (a is num) _price.text = _money(a);
       }
     }
     if (mounted) setState(() => _loaded = true);
@@ -536,9 +584,13 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
       return;
     }
     final price = double.tryParse(_price.text.trim().replaceAll(',', '.'));
-    final priceError = offerPriceError(price, _budget);
-    if (priceError != null) {
-      _snack(priceError);
+    if (price == null || price <= 0) {
+      _snack('اكتب سعر عرضك');
+      return;
+    }
+    final pricing = _pricing;
+    if (pricing == null) {
+      _snack('جدول الأسعار لم يتحمل بعد. جرّب تاني.');
       return;
     }
     setState(() => _saving = true);
@@ -546,11 +598,11 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
       final reqSnap = await _istifhams.doc(widget.requestId).get();
       final req = reqSnap.data() ?? const <String, dynamic>{};
       // بنقرا الميزانية من مستند الاستفهام وقت الإرسال كمان، لو اتغيرت بعد ما الشاشة اتفتحت.
-      final budgetRaw = req['amount'] ?? req['originalAmount'];
-      final budget = budgetRaw is num ? budgetRaw.toDouble() : null;
-      final freshError = offerPriceError(price, budget);
-      if (freshError != null) {
-        _snack(freshError);
+      final sessionType = _effectiveType(req);
+      final sessionDuration = _effectiveDuration(req);
+      if (sessionType.isEmpty || sessionDuration == null) {
+        _snack(pricing.chooseBoth);
+        if (mounted) setState(() => _saving = false);
         return;
       }
       final reason = await GenderRules.offerBlockReason(
@@ -565,7 +617,9 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
       // والاسم والصورة بياخدهم من حساب المفهم. مفيش كتابة مباشرة على Firestore.
       final res = await OffersService.instance.submit(
         requestId: widget.requestId,
-        amount: price!,
+        amount: price,
+        sessionType: sessionType,
+        sessionDuration: sessionDuration,
         readyAt: webDateTime(_readyAt!),
         details: _details.text.trim(),
       );
@@ -595,23 +649,28 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('تقديم عرض تفهيم')),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-              stream: _istifhams.doc(widget.requestId).snapshots(),
-              builder: (context, s) {
-                final r = s.data?.data();
-                if (r == null) return const Center(child: CircularProgressIndicator());
-                // ميزانية المستفهم: القيمة المحفوظة في الاستفهام (قيمة السيرفر) مش قيمة محسوبة في التطبيق.
+      body: widget.previewRequest != null
+          ? _offerBody(widget.previewRequest!)
+          : (!_loaded
+              ? const Center(child: CircularProgressIndicator())
+              : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  stream: _istifhams.doc(widget.requestId).snapshots(),
+                  builder: (context, s) {
+                    final r = s.data?.data();
+                    if (r == null) return const Center(child: CircularProgressIndicator());
+                    return _offerBody(r);
+                  },
+                )),
+    );
+  }
+
+  Widget _offerBody(Map<String, dynamic> r) {
+    // ميزانية المستفهم: القيمة المحفوظة في الاستفهام (قيمة السيرفر) مش قيمة محسوبة في التطبيق.
                 final rawBudget = r['amount'] ?? r['originalAmount'];
                 final budget = rawBudget is num ? rawBudget.toDouble() : null;
-                if (budget != _budget) {
-                  _budget = budget;
-                  if (!_priceReady) {
-                    _price.text = _money(minOfferPrice(budget));
-                    _priceReady = true;
-                  }
-                }
+                final pricing = _pricing;
+                final reqDuration = _effectiveDuration(r);
+                final floor = _effectiveFloor(r);
                 return ListView(padding: const EdgeInsets.all(16), children: [
                   Card(
                     color: AppColors.primaryDark,
@@ -624,6 +683,23 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                       ]),
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  if (_pricingLoading)
+                    const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+                  else if (pricing == null)
+                    const Text('تعذر تحميل جدول أسعار الجلسات. ارجع وجرّب تاني.', style: TextStyle(color: Colors.red, fontSize: 12.5))
+                  else
+                    SessionChoiceFields(
+                      pricing: pricing,
+                      typeId: _effectiveType(r),
+                      duration: reqDuration,
+                      floorLineKey: 'offerFloorLine',
+                      maxDuration: reqDuration,
+                      showHints: false,
+                      showFloorLine: false,
+                      onTypeChanged: (id) => setState(() => _type = id),
+                      onDurationChanged: (m) => setState(() => _duration = m),
+                    ),
                   const SizedBox(height: 16),
                   const Text('موعد جاهزيتك للجلسة', style: TextStyle(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 6),
@@ -653,7 +729,9 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
                       labelText: 'السعر (ج.م)',
-                      helperText: 'الحد الأدنى ${_money(_minPrice)} ج.م${budget != null ? ' — لازم يكون مساوي أو أعلى من ميزانية المستفهم' : ''}',
+                      helperText: floor == null
+                          ? 'اختر نوع الجلسة ومدتها أولا'
+                          : pricing!.lineWithPrice('offerFloorLine', floor),
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -663,15 +741,14 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                   const SizedBox(height: 20),
                   ElevatedButton(onPressed: _saving ? null : _submit, child: Text(_saving ? 'جارٍ الإرسال...' : (_existingId == null ? 'إرسال العرض' : 'حفظ التعديل'))),
                 ]);
-              },
-            ),
-    );
   }
 }
 
 // ======================= طرح استفهام جديد =======================
 class CreateRequestScreen extends StatefulWidget {
-  const CreateRequestScreen({super.key});
+  const CreateRequestScreen({super.key, this.previewPricing});
+  /// جدول أسعار جاهز للعرض في اللقطات/الاختبارات بدون شبكة.
+  final SessionPricing? previewPricing;
   @override
   State<CreateRequestScreen> createState() => _CreateRequestScreenState();
 }
@@ -683,12 +760,89 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
   CategoryChoice _choice = const CategoryChoice();
   DateTime? _when;
   bool _saving = false;
-  final _price = TextEditingController(text: '50');
+  final _price = TextEditingController();
+
+  /// جدول الأسعار من السيرفر: النوع والمدة والأرضية كلها من هنا، مفيش رقم محلي.
+  SessionPricing? _pricing;
+  bool _pricingLoading = true;
+  String? _pricingError;
+  String _sessionType = '';
+  int? _sessionDuration;
+
+  @override
+  void initState() {
+    super.initState();
+    final preview = widget.previewPricing;
+    if (preview != null) {
+      _pricing = preview;
+      _pricingLoading = false;
+      _sessionType = preview.types.isNotEmpty ? preview.types.first.id : '';
+      _sessionDuration = preview.durations.isNotEmpty ? preview.durations.first.minutes : null;
+      _syncFloorPrice();
+    } else {
+      _loadPricing();
+    }
+  }
+
+  Future<void> _loadPricing() async {
+    try {
+      final p = await PricingService.instance.sessionPricing();
+      if (!mounted) return;
+      setState(() {
+        _pricing = p;
+        _pricingLoading = false;
+        _pricingError = null;
+      });
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pricingLoading = false;
+        _pricingError = e.message ?? 'تعذر تحميل جدول أسعار الجلسات';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _pricingLoading = false;
+        _pricingError = 'تعذر تحميل جدول أسعار الجلسات';
+      });
+    }
+  }
+
+  /// أقل سعر مسموح للاختيار الحالي — رقم من السيرفر فقط.
+  int? get _floor {
+    final p = _pricing;
+    final d = _sessionDuration;
+    if (p == null || _sessionType.isEmpty || d == null) return null;
+    return p.floorFor(_sessionType, d);
+  }
+
+  /// لو السعر الحالي أقل من الأرضية الجديدة نرفعه لأقل سعر مسموح.
+  void _syncFloorPrice() {
+    final floor = _floor;
+    if (floor == null) return;
+    final current = double.tryParse(_price.text.trim().replaceAll(',', '.'));
+    if (current == null || current < floor) _price.text = '$floor';
+  }
 
   Future<void> _submit() async {
+    final pricing = _pricing;
+    if (pricing == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_pricingError ?? 'جدول الأسعار لم يتحمل بعد')));
+      return;
+    }
+    final floor = _floor;
+    if (_sessionType.isEmpty || _sessionDuration == null || floor == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pricing.chooseBoth)));
+      return;
+    }
     final price = double.tryParse(_price.text.trim().replaceAll(',', '.'));
-    if (price == null || price < 50) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('السعر لا يقل عن 50 جنيه')));
+    if (price == null || price <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('السعر غير صحيح')));
+      return;
+    }
+    if (price < floor) {
+      // رسالة السيرفر الجاهزة، بالرقم اللي جاي من جدول الأسعار
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pricing.lineWithPrice('belowFloor', floor))));
       return;
     }
     final user = FirebaseAuth.instance.currentUser;
@@ -700,6 +854,18 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
     setState(() => _saving = true);
     try {
       await _istifhams.add({
+        // نوع الجلسة ومدتها وأرضيتها من جدول السيرفر — الاختيار ما يتغيرش بعد الإرسال.
+        'sessionType': _sessionType,
+        'sessionDuration': _sessionDuration,
+        'sessionFloor': floor,
+        'sessionPricing': {
+          'type': _sessionType,
+          'duration': _sessionDuration,
+          'floor': floor,
+          'price': price,
+          'version': pricing.version,
+          'appliedAt': DateTime.now().toIso8601String(),
+        },
         'title': _title.text.trim(),
         'description': _desc.text.trim(),
         'goal': _goal.text.trim(),
@@ -734,7 +900,40 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         const SizedBox(height: 12),
         TextField(controller: _goal, maxLines: 3, decoration: const InputDecoration(labelText: 'الهدف المرجو تحقيقه')),
         const SizedBox(height: 12),
-        TextField(controller: _price, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر الذي ستدفعه (ج.م) — لا يقل عن 50', helperText: 'تُضاف رسوم المنصة فوق هذا السعر عند الدفع')),
+        if (_pricingLoading)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+        else if (_pricing == null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(children: [
+              Expanded(child: Text(_pricingError ?? 'تعذر تحميل جدول الأسعار', style: const TextStyle(color: Colors.red, fontSize: 12.5))),
+              TextButton(onPressed: _loadPricing, child: const Text('إعادة المحاولة')),
+            ]),
+          )
+        else ...[
+          SessionChoiceFields(
+            pricing: _pricing!,
+            typeId: _sessionType,
+            duration: _sessionDuration,
+            onTypeChanged: (id) => setState(() {
+              _sessionType = id;
+              _syncFloorPrice();
+            }),
+            onDurationChanged: (m) => setState(() {
+              _sessionDuration = m;
+              _syncFloorPrice();
+            }),
+          ),
+        ],
+        const SizedBox(height: 12),
+        TextField(
+          controller: _price,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'السعر الذي ستدفعه (${_pricing?.currencyInTable ?? 'ج.م'})',
+            helperText: _floor == null ? 'اختر نوع الجلسة ومدتها أولا' : 'أقل سعر لهذا الاختيار ${_floor!} ${_pricing?.currencyInSentence ?? 'جنيها'}',
+          ),
+        ),
         const SizedBox(height: 12),
         CategoryPicker(value: _choice, onChanged: (c) => setState(() => _choice = c)),
         const Text('الموعد المقترح للمحاضرة', style: TextStyle(fontWeight: FontWeight.w800)),
