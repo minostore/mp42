@@ -43,7 +43,10 @@ String _loadError(Object? e, {required String collection, required String operat
 // ======================= تصفح المفهمين =======================
 class MufhemsScreen extends StatefulWidget {
   final bool embedded;
-  const MufhemsScreen({super.key, this.embedded = false});
+
+  /// قائمة جاهزة للاختبارات واللقطات بدل الشبكة.
+  final List<Map<String, dynamic>>? previewProfiles;
+  const MufhemsScreen({super.key, this.embedded = false, this.previewProfiles});
   @override
   State<MufhemsScreen> createState() => _MufhemsScreenState();
 }
@@ -70,7 +73,7 @@ class _MufhemsScreenState extends State<MufhemsScreen> {
   Future<void> _load() async {
     if (mounted) setState(() { _loading = true; _error = null; });
     try {
-      final list = await PublicProfilesService.instance.byRole('mufhem');
+      final list = widget.previewProfiles ?? await PublicProfilesService.instance.byRole('mufhem');
       if (!mounted) return;
       setState(() { _profiles = list; _loading = false; });
     } on FirebaseFunctionsException catch (e) {
