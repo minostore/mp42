@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../widgets/post_session_prompt.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../widgets/smart_image.dart';
@@ -51,6 +53,49 @@ class _MufhemsScreenState extends State<MufhemsScreen> {
   String _q = '';
   Viewer? _viewer;
 
+  /// استعلامان منفصلان (role == mufhem) و(mode == mofahhem) ودمجهم في العميل:
+  /// OR على حقلين في Firestore محتاج فهرس مركّب، وكل استعلام هنا على حقل واحد فمش محتاج أي فهرس.
+  Stream<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _mufhemsStream() {
+    final col = _db.collection('users');
+    final byRole = col.where('role', isEqualTo: 'mufhem').snapshots();
+    final byMode = col.where('mode', isEqualTo: 'mofahhem').snapshots();
+    late StreamController<List<QueryDocumentSnapshot<Map<String, dynamic>>>> ctrl;
+    QuerySnapshot<Map<String, dynamic>>? latestRole;
+    QuerySnapshot<Map<String, dynamic>>? latestMode;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? sub1;
+    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? sub2;
+
+    void emit() {
+      final a = latestRole, b = latestMode;
+      if (a == null || b == null || ctrl.isClosed) return;
+      final byId = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+      for (final snap in [a, b]) {
+        for (final d in snap.docs) {
+          byId[d.id] = d;
+        }
+      }
+      ctrl.add(byId.values.toList());
+    }
+
+    ctrl = StreamController<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
+      onListen: () {
+        sub1 = byRole.listen((s) {
+          latestRole = s;
+          emit();
+        }, onError: ctrl.addError);
+        sub2 = byMode.listen((s) {
+          latestMode = s;
+          emit();
+        }, onError: ctrl.addError);
+      },
+      onCancel: () async {
+        await sub1?.cancel();
+        await sub2?.cancel();
+      },
+    );
+    return ctrl.stream;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -73,12 +118,12 @@ class _MufhemsScreenState extends State<MufhemsScreen> {
           ),
         ),
         Expanded(
-          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: _db.collection('users').where(Filter.or(Filter('role', isEqualTo: 'mufhem'), Filter('mode', isEqualTo: 'mofahhem'))).snapshots(),
+          child: StreamBuilder<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
+            stream: _mufhemsStream(),
             builder: (context, snap) {
               if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: _loadError(snap.error, collection: 'users', operation: 'تحميل قائمة المفهمين'));
               if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-              final docs = snap.data!.docs.where((d) {
+              final docs = (snap.data ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[]).where((d) {
                 final m = d.data();
                 // كل المفهمين يظهرون (اعتماد الصورة لا يخفي الحساب)؛ المحظورون فقط يُستثنون
                 if (m['status'] == 'banned' || m['isBanned'] == true) return false;

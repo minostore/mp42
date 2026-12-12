@@ -54,17 +54,23 @@ class GenderRules {
     );
   }
 
-  /// خريطة uid → جنس لكل المفهمين (استعلام واحد) لفلترة قوائم الأعمال.
+  /// خريطة uid → جنس لكل المفهمين لفلترة قوائم الأعمال.
+  /// استعلامان مفردان ودمج في العميل: OR على حقلين محتاج فهرس مركّب، والدمج هنا بيشيل
+  /// الحاجة للفهرس ويشتغل على أي مشروع.
   static Future<Map<String, String>> mufhemGenders() async {
-    final snap = await FirebaseFirestore.instance.collection('users').where(
-      Filter.or(Filter('role', isEqualTo: 'mufhem'), Filter('mode', isEqualTo: 'mofahhem')),
-    ).get();
-    final out = <String, String>{};
-    for (final d in snap.docs) {
-      final g = normalize((d.data()['gender'] ?? '').toString());
-      if (g.isNotEmpty) out[d.id] = g;
+    final col = FirebaseFirestore.instance.collection('users');
+    final snaps = await Future.wait([
+      col.where('role', isEqualTo: 'mufhem').get(),
+      col.where('mode', isEqualTo: 'mofahhem').get(),
+    ]);
+    final genders = <String, String>{};
+    for (final snap in snaps) {
+      for (final d in snap.docs) {
+        final g = normalize((d.data()['gender'] ?? '').toString());
+        if (g.isNotEmpty) genders[d.id] = g;
+      }
     }
-    return out;
+    return genders;
   }
 }
 
