@@ -140,13 +140,13 @@ class _GroupsTabState extends State<GroupsTab> {
           child: ListView(
             shrinkWrap: true,
             children: [
-              Text('إنشاء المجموعة باشتراك شهري يُدفع مقدمًا من محفظتك.${discountPct > 0 ? ' خصم تعدد المجموعات الحالي: $discountPct%' : ''}', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+              Text('إنشاء المجموعة باشتراك شهري يُدفع مقدمًا من محفظتك.${discountPct > 0 ? ' خصم تعدد المجموعات الحالي: $discountPct% بيطبقه السيرفر على المبلغ المخصوم.' : ''}', style: const TextStyle(fontSize: 13, color: AppColors.muted)),
               const SizedBox(height: 8),
               for (final t in tiers.whereType<Map>())
                 Builder(builder: (_) {
+                  // السعر من السيرفر زي ما هو؛ الخصم بيطبقه السيرفر على المبلغ المخصوم، والتطبيق مش بيحسبه.
                   final price = (t['price'] is num) ? (t['price'] as num) : 0;
-                  final finalPrice = discountPct > 0 ? (price * (100 - discountPct) / 100) : price;
-                  final priceLabel = finalPrice % 1 == 0 ? finalPrice.toStringAsFixed(0) : finalPrice.toStringAsFixed(2);
+                  final priceLabel = price % 1 == 0 ? price.toStringAsFixed(0) : price.toStringAsFixed(2);
                   return Card(
                     child: ListTile(
                       title: Text('$priceLabel جنيه / شهر', style: const TextStyle(fontWeight: FontWeight.w800)),

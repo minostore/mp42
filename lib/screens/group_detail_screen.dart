@@ -8,10 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../theme/app_theme.dart';
 import '../services/api_functions.dart';
 import '../services/error_center.dart';
-import '../services/course_extras_service.dart';
-import '../services/course_groups_service.dart';
-import '../hub/hub_common.dart';
-import '../widgets/group_plan_change_sheet.dart';
+import '../widgets/group_subscription_card.dart';
 import '../widgets/group_plan_usage.dart';
 import 'group_manage.dart';
 
@@ -73,7 +70,7 @@ class GroupDetailScreen extends StatelessWidget {
                 ),
                 body: Column(
                   children: [
-                    if (role.isOwner) _SubscriptionBanner(groupId: groupId),
+                    if (role.isOwner) GroupSubscriptionCard(groupId: groupId),
                     if (role.isOwner) GroupPlanUsageBars(groupId: groupId),
                     _LiveBanner(groupId: groupId, service: service),
                     Expanded(
@@ -120,72 +117,6 @@ class GroupDetailScreen extends StatelessWidget {
     if (n <= 0) return 'تسجيل جلسة';
     final h = n ~/ 3600, m = (n % 3600) ~/ 60;
     return h > 0 ? '$hس $mد' : '$mد';
-  }
-}
-
-/// بانر اشتراك المجموعة للمالك (بند 8): يظهر عند grace/readonly/suspended مع زر «جدّد الاشتراك» على الويب.
-class _SubscriptionBanner extends StatelessWidget {
-  final String groupId;
-  const _SubscriptionBanner({required this.groupId});
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Map<String, dynamic>?>(
-      future: CourseExtrasService.instance.getGroupSubscription(groupId),
-      builder: (context, s) {
-        final d = s.data;
-        if (d == null) return const SizedBox.shrink();
-        final state = (d['state'] ?? '').toString();
-        final sub = d['subscription'];
-        // اشتراك مدفوع ساري: المالك يقدر يغيّر الشريحة (ترقية أو تخفيض) من داخل التطبيق
-        if (state == 'active') {
-          // subscription.planId = الشريحة الحالية؛ و«trial» في الأسبوع المجاني معناها مفيش شريحة حالية.
-          final subMap = sub is Map ? sub : const {};
-          final isTrial = subMap['trial'] == true || (subMap['planId'] ?? '').toString() == 'trial';
-          final planId = isTrial ? '' : (subMap['planId'] ?? '').toString();
-          final renewPlanId = (subMap['renewPlanId'] ?? '').toString();
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: Row(children: [
-              const Icon(Icons.swap_horiz, size: 18, color: AppColors.muted),
-              const SizedBox(width: 6),
-              const Expanded(child: Text('شريحة اشتراك المجموعة', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13))),
-              OutlinedButton(
-                onPressed: () async {
-                  final ok = await showGroupPlanChangeSheet(context, groupId: groupId, currentPlanId: planId, renewPlanId: renewPlanId);
-                  // بعد نجاح تغيير الشريحة نعيد قراءة المؤشرات من السيرفر
-                  if (ok == true) bumpGroupUsage();
-                },
-                child: const Text('تغيير الشريحة'),
-              ),
-            ]),
-          );
-        }
-        if (state != 'grace' && state != 'readonly' && state != 'suspended') return const SizedBox.shrink();
-        final periodEnd = (sub is Map && sub['periodEnd'] is num) ? (sub['periodEnd'] as num).toInt() : 0;
-        final end = periodEnd > 0 ? DateTime.fromMillisecondsSinceEpoch(periodEnd) : null;
-        final endLabel = end == null ? '' : ' (${end.year}/${end.month.toString().padLeft(2, '0')}/${end.day.toString().padLeft(2, '0')})';
-        final msg = state == 'grace'
-            ? 'انتهت فترة الاشتراك$endLabel — المجموعة في فترة سماح. جدّد الآن لتفادي الإيقاف.'
-            : state == 'readonly'
-                ? 'المجموعة في وضع القراءة فقط — جدّد الاشتراك لاستعادة الرفع والإضافة.'
-                : 'المجموعة موقوفة — جدّد الاشتراك لاستعادتها.';
-        return Container(
-          width: double.infinity,
-          color: const Color(0xFFFFF4E5),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(children: [
-            const Icon(Icons.warning_amber_rounded, color: Color(0xFFB26A00)),
-            const SizedBox(width: 8),
-            Expanded(child: Text(msg, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF6B4E00)))),
-            FilledButton.tonal(
-              onPressed: () => openWebPage(context, '/groups/$groupId'),
-              child: const Text('جدّد الاشتراك'),
-            ),
-          ]),
-        );
-      },
-    );
   }
 }
 
