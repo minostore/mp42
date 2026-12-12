@@ -91,8 +91,11 @@ class AppUpdateService {
   static const String kUniversalAsset = 'fahemt-universal-release.apk';
   static const String kLegacyUniversalAsset = 'app-universal-release.apk';
 
+  /// كل إصداراتنا ليها نفس created_at (الـ workflow بيثبتها)، فترتيب الـ API بيحط الأحدث
+  /// في آخر الصفحة. بـ per_page=15 كان البناء الجديد يقع برّه الصفحة بعد 15 إصدار
+  /// فيختار التطبيق بناءً أقدم. بنقرأ 100 إصدار ونختار الأعلى رقمًا، فمفيش سقف عملي.
   static const _ghReleases =
-      'https://api.github.com/repos/minostore/mp42/releases?per_page=15';
+      'https://api.github.com/repos/minostore/mp42/releases?per_page=100';
 
   /// فحص نسخ GitHub: أعلى build-N فيه ملف APK. رقم الإصدار = 3000 + N (نفس قاعدة الـ CI).
   Future<AppUpdateInfo?> _checkGithub() async {
