@@ -4,7 +4,7 @@ import '../services/api_functions.dart';
 import '../services/live_session_service.dart';
 import '../theme/app_theme.dart';
 
-/// رصيد الجلسات المباشرة: البطاقات الأربع وسجل الحركة، وحجز جلسة، وإنهاء/تراجع،
+/// رصيد الجلسات المباشرة: البطاقات الأربع وسجل الحركة، وحجز جلسة، وإنهاء بتسوية نهائية،
 /// وتحويل الحجز لـ«قيد المراجعة». كل رقم ونص من getLiveSessionCredit وردود الحجز.
 class LiveSessionCreditScreen extends StatefulWidget {
   const LiveSessionCreditScreen({super.key, required this.groupId, this.previewCredit});
@@ -23,6 +23,8 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
   bool _loading = true;
   String? _error;
   bool _busy = false;
+  /// حجوزات اتسوّت في الجلسة دي — ممنوع أي نداء إنهاء تاني لنفس الحجز.
+  final Set<String> _settled = <String>{};
 
   String _type = 'audio';
   bool _recording = false;
@@ -118,6 +120,10 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
   Future<void> _end(Map<String, dynamic> booking) async {
     final id = (booking['id'] ?? booking['bookingId'] ?? '').toString();
     if (id.isEmpty) return;
+    if (_settled.contains(id)) {
+      _snack('الجلسة دي اتسوّت خلاص. مفيش تسوية تانية.');
+      return;
+    }
     final attendees = TextEditingController(text: '${booking['attendees'] ?? ''}');
     final ok = await showDialog<bool>(
       context: context,
@@ -129,7 +135,8 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
           TextField(controller: attendees, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الحاضرون فعليًا')),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          // «تراجع» هي زرار الإلغاء قبل الإنهاء (بند 30): بتلغي الإنهاء قبل ما يحصل.
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('تراجع')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إنهاء الجلسة على أي حال')),
         ],
       ),
@@ -150,12 +157,14 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
         fullDuration: false,
       );
       if (!mounted) return;
+      _settled.add(id);
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('تم إنهاء الجلسة'),
+          title: Text(r.already ? 'الجلسة كانت اتسوّت قبل كده' : 'تم إنهاء الجلسة'),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (r.already && r.reason.isNotEmpty) Text(r.reason, style: const TextStyle(height: 1.7)),
               if (r.earlyEndText.isNotEmpty) Text(r.earlyEndText, style: const TextStyle(height: 1.7)),
               if (r.refund != null) ...[
                 const SizedBox(height: 8),
@@ -163,42 +172,13 @@ class _LiveSessionCreditScreenState extends State<LiveSessionCreditScreen> {
               ],
             ]),
           ),
-          actions: [
-            if (r.undoText.isNotEmpty)
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _undo(id, actual, r.undoText);
-                },
-                child: Text(r.undoText),
-              ),
-            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم')),
-          ],
+          // مفيش تراجع بعد الإنهاء: التسوية نهائية، والزر بس بيقفل الرسالة.
+          actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم'))],
         ),
       );
       if (mounted) _load();
     } on FirebaseFunctionsException catch (e) {
       if (mounted) _snack((e.message ?? '').trim().isEmpty ? 'تعذر إنهاء الجلسة' : e.message!.trim());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// «تراجع»: بيرجّع الحجز لحالته الكاملة بنفس الدالة (endedEarly=false).
-  Future<void> _undo(String bookingId, int attendees, String label) async {
-    setState(() => _busy = true);
-    try {
-      await LiveSessionService.instance.end(
-        bookingId: bookingId,
-        attendeesActual: attendees,
-        endedEarly: false,
-        fullDuration: true,
-      );
-      if (!mounted) return;
-      _snack('تم $label');
-      _load();
-    } on FirebaseFunctionsException catch (e) {
-      if (mounted) _snack((e.message ?? '').trim().isEmpty ? 'تعذر التراجع' : e.message!.trim());
     } finally {
       if (mounted) setState(() => _busy = false);
     }

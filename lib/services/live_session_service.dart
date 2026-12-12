@@ -84,14 +84,22 @@ class LiveSessionBookingResult {
   });
 }
 
-/// نتيجة الإنهاء: مبلغ الاسترداد ونصوص الزرارين.
+/// نتيجة الإنهاء: مبلغ الاسترداد والنص الجاهز. مفيش تراجع بعد الإنهاء:
+/// `already = true` معناها إن الجلسة كانت اتسوّت قبل كده والسيرفر رجّع نفس التسوية.
 class LiveSessionEndResult {
   final int? refund;
   final String earlyEndText;
-  final String undoText;
+  final bool already;
+  final String reason;
   final Map<String, dynamic> raw;
 
-  const LiveSessionEndResult({required this.refund, required this.earlyEndText, required this.undoText, required this.raw});
+  const LiveSessionEndResult({
+    required this.refund,
+    required this.earlyEndText,
+    required this.already,
+    required this.reason,
+    required this.raw,
+  });
 }
 
 /// كل نداءات الجلسات المباشرة على السيرفر.
@@ -160,7 +168,8 @@ class LiveSessionService {
     return LiveSessionEndResult(
       refund: _int(d['refund']),
       earlyEndText: (d['earlyEndText'] ?? '').toString(),
-      undoText: (d['undoText'] ?? '').toString(),
+      already: d['already'] == true,
+      reason: (d['reason'] ?? d['text'] ?? '').toString(),
       raw: d,
     );
   }
