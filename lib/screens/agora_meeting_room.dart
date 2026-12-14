@@ -1,5 +1,6 @@
 import '../widgets/copy_error.dart';
 import '../services/session_recorder.dart';
+import '../services/pip_service.dart';
 import '../services/api_functions.dart';
 import 'package:go_router/go_router.dart';
 import '../widgets/post_session_prompt.dart';
@@ -160,6 +161,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
   @override
   void initState() {
     super.initState();
+    PipService.allow(true);
     _initialize();
     _watchSession();
     if (widget.requestId != null) WidgetsBinding.instance.addPostFrameCallback((_) => _istifhamRecordingNotice());
@@ -1029,6 +1031,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
     if (SessionRecorder.hasSession) unawaited(SessionRecorder.stopAndUpload());
     _chatC.dispose();
     _chatScroll.dispose();
+    PipService.allow(false);
     final engine = _engine;
     if (engine != null) {
       _pendingRelease = _releaseEngine(engine, _sharingScreen);
@@ -1040,7 +1043,14 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
   @override
   Widget build(BuildContext context) {
     final engine = _engine;
-    return Scaffold(
+    // زر الرجوع أثناء الجلسة: يحوّل الجلسة لنافذة مصغرة بدل الخروج (الخروج بزر إنهاء المكالمة)
+    return PopScope(
+      canPop: false,
+      onPopInvoked: (didPop) async {
+        if (didPop) return;
+        if (!await PipService.enter()) _toast('للخروج من الجلسة اضغط زر الإنهاء');
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFF101318),
       body: SafeArea(
         child: Stack(
@@ -1112,6 +1122,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           ],
         ),
       ),
+    ),
     );
   }
 

@@ -44,6 +44,30 @@ class MainActivity : FlutterActivity() {
         applyProtection()
     }
 
+    // ===== نافذة مصغرة (Picture-in-Picture) =====
+    @Volatile private var pipAllowed = false
+    private var pipChannel: MethodChannel? = null
+
+    private fun enterPip(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        return try {
+            val params = android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(android.util.Rational(9, 16))
+                .build()
+            enterPictureInPictureMode(params)
+        } catch (_: Throwable) { false }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipAllowed) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipChannel?.invokeMethod("pipChanged", isInPictureInPictureMode)
+    }
+
     /** يضع FLAG_SECURE إلا أثناء تسجيل فهمت نفسه. */
     private fun applyProtection() {
         if (ScreenRecordService.instance?.recording == true || recordingStarting) disableScreenProtection()
@@ -70,6 +94,16 @@ class MainActivity : FlutterActivity() {
                 }
                 "diagnostics" -> result.success(pluginReport)
                 else -> result.notImplemented()
+            }
+        }
+
+        pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fahmt/pip").also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "allow" -> { pipAllowed = call.argument<Boolean>("on") == true; result.success(true) }
+                    "enter" -> result.success(enterPip())
+                    else -> result.notImplemented()
+                }
             }
         }
 
