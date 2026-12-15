@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../services/admin_view_mode.dart';
 import '../services/api_functions.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -113,18 +116,40 @@ class EmptyHint extends StatelessWidget {
 }
 
 /// دور الحساب في المنصة: users/{uid}.role  ->  mufhem | mustafhem
-Stream<String> watchWebRole(String uid) => FirebaseFirestore.instance
-    .collection('users')
-    .doc(uid)
-    .snapshots()
-    .map((d) {
-      final m = d.data() ?? const <String, dynamic>{};
-      // role هو المرجع (التحويل بين الوضعين يكتبه)، وللحسابات القديمة بلا role نقرأ mode/accountType
-      final r = (m['role'] ?? '').toString();
-      if (r == 'mufhem' || r == 'mustafhem' || r == 'admin') return r;
-      if (m['mode'] == 'mofahhem' || m['accountType'] == 'mofahhem') return 'mufhem';
-      return 'mustafhem';
-    });
+/// في وضع رؤية حساب الإدارة بيتم استبدال الدور بالدور المعروض للرؤية (مفهم/مستفهم).
+Stream<String> watchWebRole(String uid) {
+  final svc = AdminViewModeService.instance;
+  final users = FirebaseFirestore.instance.collection('users').doc(uid).snapshots();
+  late StreamController<String> ctrl;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? userSub;
+  var last = 'mustafhem';
+  void emit() {
+    if (!ctrl.isClosed) ctrl.add(svc.isActive ? svc.role : last);
+  }
+
+  ctrl = StreamController<String>(
+    onListen: () {
+      userSub = users.listen((d) {
+        last = _webRoleOf(d.data() ?? const <String, dynamic>{});
+        emit();
+      });
+      svc.addListener(emit);
+    },
+    onCancel: () {
+      userSub?.cancel();
+      svc.removeListener(emit);
+    },
+  );
+  return ctrl.stream;
+}
+
+String _webRoleOf(Map<String, dynamic> m) {
+  // role هو المرجع (التحويل بين الوضعين يكتبه)، وللحسابات القديمة بلا role نقرأ mode/accountType
+  final r = (m['role'] ?? '').toString();
+  if (r == 'mufhem' || r == 'mustafhem' || r == 'admin') return r;
+  if (m['mode'] == 'mofahhem' || m['accountType'] == 'mofahhem') return 'mufhem';
+  return 'mustafhem';
+}
 
 /// تحويل الحساب بين مُفهم ومُستفهم: عبر السيرفر ليُحدَّث role وmode وaccountType معًا (متزامنة).
 Future<void> setWebRole(String uid, String role) async {

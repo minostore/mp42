@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../services/admin_view_mode.dart';
 import '../theme/app_theme.dart';
 import 'hub_common.dart';
 
@@ -57,7 +58,8 @@ class AppDrawer extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(user?.displayName?.isNotEmpty == true ? user!.displayName! : (user?.email ?? ''), style: const TextStyle(color: AppColors.ink)),
                   const SizedBox(height: 10),
-                  if (uid != null)
+                  // في وضع رؤية الإدارة مفيش تبديل حقيقي للوضع: الرؤية نفسها بتحدد الدور المعروض.
+                  if (uid != null && !AdminViewModeService.instance.isActive)
                     OutlinedButton.icon(
                       onPressed: () async {
                         try {

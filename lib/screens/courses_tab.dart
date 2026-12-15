@@ -4,6 +4,7 @@ import '../services/firestore_service.dart';
 import '../models/course.dart';
 import '../widgets/course_card.dart';
 import '../data/categories_tree.dart';
+import '../services/admin_view_mode.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -94,6 +95,8 @@ class AddCourseButton extends StatelessWidget {
       stream: FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
       builder: (context, s) {
         final m = s.data?.data() ?? const <String, dynamic>{};
+        // في وضع رؤية الإدارة مفيش إنشاء كورس: التصفح فقط.
+        if (AdminViewModeService.instance.isActive) return const SizedBox.shrink();
         final ok = m['role'] == 'mufhem' || m['mode'] == 'mofahhem' || m['role'] == 'admin' || m['isAdmin'] == true;
         if (!ok) return const SizedBox.shrink();
         return ElevatedButton.icon(

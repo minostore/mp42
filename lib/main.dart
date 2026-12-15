@@ -20,6 +20,7 @@ import 'services/firebase_bootstrap.dart';
 import 'services/error_center.dart';
 import 'services/storage_janitor.dart';
 import 'services/verification_gate.dart';
+import 'services/admin_view_mode.dart';
 
 
 Future<void> main() async {
@@ -32,6 +33,8 @@ Future<void> main() async {
     // الإشعارات بتتكتب من السيرفر بس؛ التطبيق بيقرأها ويعرضها ومبيكتبهاش.
     // حالة الاتصال معروفة قبل أول شاشة: بدون إنترنت يفتح التطبيق على وضع الأوفلاين.
     await ConnectivityService.instance.init();
+    // وضع رؤية حساب الإدارة (لو محفوظ من آخر مرة).
+    await AdminViewModeService.instance.load();
 
     // The UI must never wait for Firebase. Start the Firebase connection in
     // the background and let the app open immediately.

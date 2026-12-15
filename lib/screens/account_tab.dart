@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../services/auth_service.dart';
 import '../services/firestore_service.dart';
 import '../services/owner_profile_service.dart';
+import '../services/admin_view_mode.dart';
 import '../services/app_update_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'edit_owner_name_screen.dart';
@@ -21,6 +22,16 @@ class _InfoPage extends StatelessWidget {
   final String body;
   const _InfoPage({required this.title, required this.body});
   @override Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: Text(title)), body: RefreshIndicator(onRefresh: () async {}, child: ListView(padding: const EdgeInsets.all(20), children: [Text(body, style: const TextStyle(height: 1.8, fontSize: 14))])));
+}
+
+/// بدء وضع رؤية حساب الإدارة ثم الرجوع للرئيسية بالدور المعروض.
+Future<void> _startAdminView(BuildContext context, AdminViewMode mode) async {
+  await AdminViewModeService.instance.setMode(mode);
+  if (!context.mounted) return;
+  context.go('/home');
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text('أنت الآن في وضع رؤية «${AdminViewModeService.instance.label}»: التصفح فقط بدون تنفيذ.')),
+  );
 }
 
 class AccountTab extends StatelessWidget {
@@ -88,13 +99,41 @@ class AccountTab extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_left),
                   onTap: profile == null ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => InstructorDashboardScreen(profile: profile))),
                 ),
-              if (profile?.isAdmin == true)
+              // حساب الإدارة: الدخول للوحة التحكم، أو التصفح في وضع رؤية «مفهم»/«مستفهم» بدون تنفيذ.
+              if (profile?.isAdmin == true) ...[
                 ListTile(
                   leading: const Icon(Icons.admin_panel_settings_outlined, color: AppColors.gold),
-                  title: const Text('لوحة التحكم الكاملة'),
+                  title: const Text('لوحة التحكم'),
+                  subtitle: const Text('كل أدوات الإدارة والتوثيق'),
                   trailing: const Icon(Icons.chevron_left),
                   onTap: () => context.push('/admin-control'),
                 ),
+                ListTile(
+                  leading: const Icon(Icons.visibility_outlined),
+                  title: const Text('رؤية مفهم'),
+                  subtitle: const Text('تصفح التطبيق كما يراه المُفهم، بدون تنفيذ أي عملية'),
+                  trailing: AdminViewModeService.instance.mode == AdminViewMode.mufhem
+                      ? const Icon(Icons.check_circle, color: AppColors.accent)
+                      : const Icon(Icons.chevron_left),
+                  onTap: () => _startAdminView(context, AdminViewMode.mufhem),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.visibility_outlined),
+                  title: const Text('رؤية مستفهم'),
+                  subtitle: const Text('تصفح التطبيق كما يراه المُستفهم، بدون تنفيذ أي عملية'),
+                  trailing: AdminViewModeService.instance.mode == AdminViewMode.mustafhem
+                      ? const Icon(Icons.check_circle, color: AppColors.accent)
+                      : const Icon(Icons.chevron_left),
+                  onTap: () => _startAdminView(context, AdminViewMode.mustafhem),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.mark_email_read_outlined),
+                  title: const Text('توثيق حسابي (إيميل + رقم)'),
+                  subtitle: const Text('ربط الإيميل والموبايل وتغييرهما برمز تحقق'),
+                  trailing: const Icon(Icons.chevron_left),
+                  onTap: () => context.push('/admin-contact'),
+                ),
+              ],
               ListTile(
                 leading: const Icon(Icons.support_agent),
                 title: const Text('خدمة العملاء'),
@@ -153,6 +192,7 @@ class AccountTab extends StatelessWidget {
                     ),
                   );
                   if (ok != true) return;
+                  await AdminViewModeService.instance.clear();
                   await AuthService().signOut();
                   if (context.mounted) context.go('/login');
                 },
