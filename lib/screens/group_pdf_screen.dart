@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/admin_view_mode.dart';
 import '../services/api_functions.dart' show FirebaseFunctionsException;
 import '../services/course_annotations_service.dart';
 import '../services/course_extras_service.dart';
@@ -473,6 +474,7 @@ class _PageState {
     _dirty = false;
     onSaving(1);
     try {
+      AdminViewModeService.instance.assertExecution(detail: 'group notes/save');
       if ((courseMode || strokes.isEmpty) && notes.isEmpty) {
         await _ref.delete();
       } else {

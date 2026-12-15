@@ -2,6 +2,7 @@ import '../widgets/course_progress.dart';
 import '../widgets/course_validity.dart';
 import 'package:flutter/material.dart';
 
+import '../services/admin_view_mode.dart';
 import '../services/certificate_service.dart';
 import '../widgets/rating_inline.dart';
 import '../widgets/rating_prompt_card.dart';
@@ -228,6 +229,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
                                       ])),
                                       Column(mainAxisSize: MainAxisSize.min, children: [
                                         FilledButton.tonal(onPressed: () async {
+                                          if (!await AdminViewModeService.instance.guard(context)) return;
                                           final me = FirebaseAuth.instance.currentUser;
                                           if (me == null || me.uid == course.instructorId) return;
                                           final ref = FirebaseFirestore.instance.collection('users').doc(course.instructorId).collection('followers').doc(me.uid);

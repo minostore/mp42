@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/user_profile.dart';
+import '../services/admin_view_mode.dart';
 import '../services/firestore_service.dart';
 import '../services/media_upload.dart';
 import '../services/owner_profile_service.dart';
@@ -124,6 +125,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Future<void> _save() async {
+    // وضع رؤية الإدارة: مفيش حفظ تعديلات على الحساب.
+    if (!await AdminViewModeService.instance.guard(context)) return;
+    if (!mounted) return;
     final name = _name.text.trim();
     setState(() => _saving = true);
     try {

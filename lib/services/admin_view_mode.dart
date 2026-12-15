@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+
+import 'api_functions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// وضع رؤية حساب الإدارة.
@@ -36,6 +38,7 @@ class AdminViewModeService extends ChangeNotifier {
     'ensureReferralCode',
     'claimDeviceSession',
     'logAnalyticsEvent',
+    'markNotificationsRead',
   };
 
   AdminViewMode _mode = AdminViewMode.none;
@@ -87,6 +90,20 @@ class AdminViewModeService extends ChangeNotifier {
     if (_readOnlyExtras.contains(name)) return true;
     if (name.startsWith('get') || name.startsWith('list')) return true;
     return false;
+  }
+
+  /// يرمي نفس خطأ المنع قبل أي كتابة مباشرة على Firestore في وضع الرؤية.
+  /// (نفس النص والرمز اللي بترجعه بوابة الدوال، عشان كل الشاشات تعرض رسالة واحدة.)
+  void assertExecution({String? detail}) {
+    if (!isActive) return;
+    throw FirebaseFunctionsException(
+      code: 'failed-precondition',
+      message: blockedMessage,
+      cause: 'أنت في وضع رؤية «$label»، والتنفيذ متوقف فيه.',
+      fix: 'ارجع للوحة التحكم من الشريط أعلى الشاشة، ثم نفّذ العملية من هناك.',
+      technical: detail ?? 'admin-view-mode blocked direct Firestore write',
+      details: const {'code': 'admin-view-mode'},
+    );
   }
 
   /// حارس لعمليات التنفيذ اللي بتحصل على Firestore مباشرة (بدون دالة سيرفر).

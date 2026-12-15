@@ -106,7 +106,11 @@ class AccountTab extends StatelessWidget {
                   title: const Text('لوحة التحكم'),
                   subtitle: const Text('كل أدوات الإدارة والتوثيق'),
                   trailing: const Icon(Icons.chevron_left),
-                  onTap: () => context.push('/admin-control'),
+                  onTap: () async {
+                    // لوحة التحكم = طريق الرجوع من وضع الرؤية.
+                    await AdminViewModeService.instance.clear();
+                    if (context.mounted) context.push('/admin-control');
+                  },
                 ),
                 ListTile(
                   leading: const Icon(Icons.visibility_outlined),
