@@ -25,12 +25,17 @@ class AdminViewModeService extends ChangeNotifier {
     'lookupPublicId',
   };
 
-  /// دوال بتغيّر الحالة لكن لازم تشتغل في وضع الرؤية (قراءة حالة الحساب والأجهزة).
+  /// دوال بتغيّر الحالة لكن لازم تشتغل في وضع الرؤية: قراءة حالة الحساب والأجهزة،
+  /// والتهيئة التلقائية اللي بتشتغل من غير ما المستخدم يضغط (المعرف العام، كود الإحالة، ربط الجهاز، تحليلات).
   static const Set<String> _stateSafeExtras = <String>{
     'getDeletionStatus',
     'getDeviceRequestStatus',
     'getIdentityStatus',
     'getAppUpdateDownloadUrl',
+    'ensurePublicId',
+    'ensureReferralCode',
+    'claimDeviceSession',
+    'logAnalyticsEvent',
   };
 
   AdminViewMode _mode = AdminViewMode.none;
