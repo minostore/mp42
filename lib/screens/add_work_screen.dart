@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/categories_tree.dart';
+import '../services/admin_view_mode.dart';
 import '../services/media_upload.dart';
 import '../widgets/category_picker.dart';
 
@@ -44,6 +45,9 @@ class _AddWorkScreenState extends State<AddWorkScreen> {
   }
 
   Future<void> _submit() async {
+    // وضع رؤية الإدارة: مفيش نشر أعمال.
+    if (!await AdminViewModeService.instance.guard(context)) return;
+    if (!mounted) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     if (_title.text.trim().length < 3) return _toast('اكتب عنوان العمل');

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../data/categories_tree.dart';
 import '../services/api_functions.dart';
+import '../services/admin_view_mode.dart';
 import '../services/pricing_service.dart';
 import '../services/r2_upload.dart';
 import '../theme/app_theme.dart';
@@ -182,6 +183,9 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
   }
 
   Future<void> _submit() async {
+    // وضع رؤية الإدارة: مفيش إنشاء محتوى.
+    if (!await AdminViewModeService.instance.guard(context)) return;
+    if (!mounted) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     if (!await ensureIdentityVerified(context, what: 'ترفع كورس')) return;

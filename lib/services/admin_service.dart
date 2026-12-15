@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'admin_view_mode.dart';
 import 'api_functions.dart';
 
 class AdminService {
@@ -19,6 +20,7 @@ class AdminService {
     required String decision,
     String? rejectionReason,
   }) async {
+    AdminViewModeService.instance.assertExecution(detail: 'reviewCourse');
     if (decision != 'approved' && decision != 'rejected') {
       throw ArgumentError('قرار المراجعة غير صحيح');
     }

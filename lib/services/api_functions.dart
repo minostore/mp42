@@ -5,6 +5,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
+import 'admin_view_mode.dart';
+
 /// بديل متوافق مع cloud_functions: بدل استدعاء Firebase Cloud Functions (تحتاج خطة Blaze)
 /// نستدعي مسار المنصة على Vercel: POST {API_BASE_URL}/api/fn/<name> مع Firebase ID token.
 /// لتغيير الدومين وقت البناء:  --dart-define=API_BASE_URL=https://your-domain.vercel.app
@@ -121,6 +123,18 @@ class HttpsCallable {
   }
 
   Future<HttpsCallableResult<T>> call<T>([dynamic parameters]) async {
+    // وضع رؤية حساب الإدارة: التصفح فقط. أي دالة تنفيذية تترفض هنا قبل ما تتبعت للسيرفر.
+    if (!AdminViewModeService.instance.allowsCallable(name)) {
+      throw FirebaseFunctionsException(
+        code: 'failed-precondition',
+        message: AdminViewModeService.blockedMessage,
+        cause: 'أنت في وضع رؤية «${AdminViewModeService.instance.label}»، والتنفيذ متوقف فيه.',
+        fix: 'ارجع للوحة التحكم من شريط وضع الرؤية في أعلى الشاشة، ثم نفّذ العملية من هناك.',
+        technical: 'admin-view-mode blocked POST /api/fn/$name',
+        functionName: name,
+        details: const {'code': 'admin-view-mode'},
+      );
+    }
     final token = await _waitForToken();
     http.Response response;
     try {

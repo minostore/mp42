@@ -23,6 +23,7 @@ import 'screens/group_subscription_screen.dart';
 import 'screens/live_session_credit_screen.dart';
 import 'screens/meeting_screen.dart';
 import 'screens/notifications_tab.dart';
+import 'screens/admin_contact_screen.dart';
 import 'screens/admin_control_center_screen.dart';
 import 'screens/verify_email_screen.dart';
 import 'screens/group_detail_screen.dart';
@@ -162,6 +163,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/notifications', builder: (context, state) => const NotificationsTab()),
       GoRoute(path: '/admin', builder: (context, state) => const AdminDashboardScreen()),
       GoRoute(path: '/admin-control', builder: (context, state) => const AdminControlCenterScreen()),
+      GoRoute(path: '/admin-contact', builder: (context, state) => const AdminContactScreen()),
       GoRoute(path: '/meeting/:requestId', builder: (context, state) => MeetingScreen(requestId: state.pathParameters['requestId']!)),
       // المجموعات: كل المحتوى والاجتماعات تُفتح داخل التطبيق
       GoRoute(path: '/group/:gid', builder: (context, state) => GroupDetailScreen(groupId: state.pathParameters['gid']!)),

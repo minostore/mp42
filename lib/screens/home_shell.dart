@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../services/device_lock_service.dart';
+import '../services/admin_view_mode.dart';
 import '../services/api_functions.dart';
 
 import 'hub_tabs.dart';
@@ -64,12 +65,23 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       key: _scaffoldKey,
       drawer: const AppDrawer(),
-      body: IndexedStack(
-        index: _index,
-        children: _tabs.map((tab) => KeyedSubtree(
-          key: ValueKey('$_refreshNonce-${tab.runtimeType}'),
-          child: tab,
-        )).toList(),
+      body: AnimatedBuilder(
+        animation: AdminViewModeService.instance,
+        builder: (context, _) {
+          final vm = AdminViewModeService.instance;
+          final tabs = IndexedStack(
+            index: _index,
+            children: _tabs.map((tab) => KeyedSubtree(
+              key: ValueKey('$_refreshNonce-${tab.runtimeType}'),
+              child: tab,
+            )).toList(),
+          );
+          if (!vm.isActive) return tabs;
+          return Column(children: [
+            _AdminViewBanner(mode: vm),
+            Expanded(child: tabs),
+          ]);
+        },
       ),
       floatingActionButton: FloatingActionButton.small(
         heroTag: 'support-fab',
@@ -97,6 +109,43 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'المفهمين'),
           NavigationDestination(icon: Icon(Icons.menu), selectedIcon: Icon(Icons.menu_open), label: 'المزيد'),
         ],
+      ),
+    );
+  }
+}
+
+/// شريط ثابت أعلى الشاشة في وضع رؤية حساب الإدارة: يوضح الوضع، وفيه طريق رجوع للوحة التحكم.
+class _AdminViewBanner extends StatelessWidget {
+  final AdminViewModeService mode;
+  const _AdminViewBanner({required this.mode});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.primaryDark,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 6, 8),
+          child: Row(children: [
+            const Icon(Icons.visibility_outlined, size: 18, color: AppColors.paper),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'وضع الرؤية: ${mode.label} — التصفح فقط بدون تنفيذ',
+                style: const TextStyle(color: AppColors.paper, fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: AppColors.paper, padding: const EdgeInsets.symmetric(horizontal: 10)),
+              onPressed: () async {
+                await AdminViewModeService.instance.clear();
+                if (context.mounted) context.go('/admin-control');
+              },
+              child: const Text('رجوع للوحة التحكم', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ]),
+        ),
       ),
     );
   }

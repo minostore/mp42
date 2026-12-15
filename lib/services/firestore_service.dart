@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'dart:convert';
+import 'admin_view_mode.dart';
 import 'api_functions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -187,6 +188,7 @@ class FirestoreService {
     String? photoUrl,
     String? mode,
   }) async {
+    AdminViewModeService.instance.assertExecution(detail: 'updateUserProfile');
     final data = <String, dynamic>{
       if (name != null && name.trim().isNotEmpty) ...{'name': name.trim(), 'fullName': name.trim()},
       if (photoUrl != null) 'photoUrl': photoUrl,
@@ -205,6 +207,7 @@ class FirestoreService {
     required double price,
     String thumbnailUrl = '',
   }) async {
+    AdminViewModeService.instance.assertExecution(detail: 'createPendingCourse');
     final ref = await _db.collection('courses').add({
       'title': title.trim(),
       'description': description.trim(),
@@ -344,6 +347,7 @@ class FirestoreService {
     String courseId,
     bool isFavorite,
   ) async {
+    AdminViewModeService.instance.assertExecution(detail: 'setFavorite');
     final ref = _db
         .collection('users')
         .doc(uid)
