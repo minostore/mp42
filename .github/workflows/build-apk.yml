@@ -11,6 +11,10 @@ on:
         description: "رقم البناء (اختياري — افتراضيًا آخر إصدار + 1)"
         type: string
         required: false
+      version_name:
+        description: "اسم الإصدار في الـAPK (اختياري — افتراضيًا 1.1.<رقم البناء>)"
+        type: string
+        required: false
   push:
     branches:
       - main
@@ -115,6 +119,7 @@ jobs:
       - name: Set versionCode from the last released build (survives cancelled runs)
         env:
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
         run: |
           # الرقم بيتحسب من آخر release منشور + 1، مش من run_number: لو تشغيل اتلغى
           # قبل النشر مبياخدش رقم، والبناء اللي بعده بياخد الرقم الصح المتوقع.
@@ -132,10 +137,13 @@ jobs:
             N=$(( LAST_N + 1 ))
           fi
           CODE=$(( 3000 + N ))
+          # اسم إصدار يدوي (اختياري): بيفصل اسم النسخة اللي بيشوفها المستخدم عن رقم
+          # البناء اللي بيحدد versionCode، عشان نقدر نطلع بناء جديد بنفس الاسم القديم.
+          NAME="${INPUT_VERSION_NAME:-1.1.$N}"
           echo "APP_BUILD_N=$N" >> "$GITHUB_ENV"
           echo "APP_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
-          echo "APP_VERSION_NAME=1.1.$N" >> "$GITHUB_ENV"
-          echo "last released build=$LAST_N -> this build=$N versionCode=$CODE versionName=1.1.$N"
+          echo "APP_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "last released build=$LAST_N -> this build=$N versionCode=$CODE versionName=$NAME"
 
       - name: Guard against a duplicate tag or a downgrade
         run: |
