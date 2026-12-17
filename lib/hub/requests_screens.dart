@@ -359,7 +359,7 @@ class RequestDetailScreen extends StatelessWidget {
                       Text('العروض المقدمة (${offers.length})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
                       const SizedBox(height: 8),
                       if (offers.isEmpty) const EmptyHint(icon: Icons.hourglass_empty, text: 'لم يصلك أي عرض بعد'),
-                      for (final o in offers) _offerCard(context, o.id, o.data(), requestStatus: status),
+                      for (final o in offers) _offerCard(context, o.id, o.data(), requestStatus: status, request: r),
                     ],
                   ]);
                 },
@@ -393,15 +393,32 @@ class RequestDetailScreen extends StatelessWidget {
     final ok = await showIstifhamPaySheet(context, requestId: requestId, offerId: offerId, offer: o);
     if (!context.mounted) return;
     if (ok) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال الدفع. التفعيل بيتم على السيرفر بعد التحقق.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال الدفع. الحالة بتتأكد من السيرفر.')));
     }
   }
 
-  Widget _offerCard(BuildContext context, String offerId, Map<String, dynamic> o, {required String requestStatus}) {
+  /// هل نوع الجلسة أو مدتها في العرض مختلف عن طلب المستفهم؟
+  /// السيرفر بيطلب موافقة صريحة (`approvedSession`) قبل الدفع في الحالة دي.
+  bool _sessionDiffers(Map<String, dynamic>? req, Map<String, dynamic> o) {
+    if (req == null) return false;
+    final rt = (req['sessionType'] ?? '').toString();
+    final ot = (o['sessionType'] ?? '').toString();
+    if (rt.isNotEmpty && ot.isNotEmpty && rt != ot) return true;
+    final rd = int.tryParse('${req['sessionDuration'] ?? ''}');
+    final od = int.tryParse('${o['sessionDuration'] ?? ''}');
+    return rd != null && od != null && rd != od;
+  }
+
+  Widget _offerCard(BuildContext context, String offerId, Map<String, dynamic> o, {required String requestStatus, Map<String, dynamic>? request}) {
     final avatar = (o['mufhemAvatar'] ?? '').toString();
     final offerStatus = (o['status'] ?? '').toString();
-    // الدفع متاح على العرض المقبول فقط، ولما يكون الاستفهام في حالة accepted
+    // قبول العرض من المستفهم هو نفسه الدفع، زي المنصة بالحرف: `payIstifham` بتحوّل
+    // حالة العرض لـaccepted وحالة الاستفهام لـpaid في نفس المعاملة، فمفيش خطوة
+    // قبول منفصلة قبل الدفع. الزر بيظهر على أي عرض لسه pending والاستفهام مفتوح.
+    final canAccept = requestStatus == 'active' && (offerStatus == 'pending' || offerStatus.isEmpty);
+    // حالة قديمة (استفهام accepted وعرض accepted من غير دفع) — الدفع لسه متاح.
     final canPay = requestStatus == 'accepted' && offerStatus == 'accepted';
+    final needsApproval = canAccept && _sessionDiffers(request, o);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -416,11 +433,22 @@ class RequestDetailScreen extends StatelessWidget {
           Text((o['details'] ?? '').toString(), style: const TextStyle(height: 1.6)),
           const SizedBox(height: 6),
           Text('موعد الجاهزية: ${prettyDateTime(o['readyAt'])}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
-          if (canPay) ...[
+          if (needsApproval)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('نوع الجلسة أو مدتها في هذا العرض مختلف عن طلبك — هيتم تأكيده منك قبل الدفع.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFFB45309), height: 1.5)),
+            ),
+          if (canAccept || canPay) ...[
             const SizedBox(height: 10),
-            ElevatedButton(
+            ElevatedButton.icon(
               onPressed: () => _payOffer(context, offerId, o),
-              child: Text('دفع العرض${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${o['amount']} ج.م + رسوم)' : ''}'),
+              icon: const Icon(Icons.check_circle_outline, size: 18),
+              label: Text(
+                canAccept
+                    ? 'قبول وبدء${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${_n(o['amount'] as num)} ج.م + رسوم)' : ''}'
+                    : 'دفع العرض${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${_n(o['amount'] as num)} ج.م + رسوم)' : ''}',
+              ),
             ),
           ],
         ]),
@@ -529,6 +557,17 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
         final a = q.docs.first.data()['amount'];
         if (a is num) _price.text = _money(a);
       }
+    }
+    // زي المنصة: خانة السعر بتبدأ بسعر الاستفهام نفسه، فالمفهم بيعمل «قبول» لسعر
+    // المستفهم من غير ما يكتب رقم، ويقدر يعدّله لو حب. مفيش أي رقم بيتحسب هنا:
+    // السعر اللي في المستند هو سعر السيرفر، والسيرفر هو اللي بيتحقق منه عند الإرسال.
+    if (_price.text.trim().isEmpty) {
+      try {
+        final snap = await _istifhams.doc(widget.requestId).get();
+        final raw = snap.data()?['amount'] ?? snap.data()?['originalAmount'];
+        final budget = raw is num ? raw.toDouble() : double.tryParse('${raw ?? ''}');
+        if (budget != null && budget > 0) _price.text = _money(budget);
+      } catch (_) {}
     }
     if (mounted) setState(() => _loaded = true);
   }
