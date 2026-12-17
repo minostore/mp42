@@ -50,12 +50,11 @@ const List<CatNode> kCategoryTree = [
     CatNode(kOtherLabel, other: true),
   ]),
   CatNode('العمل والذات', children: [
-    CatNode('العمل الحر', children: [
-      CatNode('التسويق'),
-      CatNode('تطوير'),
-      CatNode('مهارات شخصية'),
-      CatNode(kOtherLabel, other: true),
-    ]),
+    CatNode('العمل الحر'),
+    CatNode('التسويق'),
+    CatNode('تطوير'),
+    CatNode('مهارات شخصية'),
+    CatNode(kOtherLabel, other: true),
   ]),
   CatNode(kOtherLabel, other: true),
 ];
@@ -113,10 +112,16 @@ CatNode? _find(List<CatNode> list, String name) {
   return null;
 }
 
+/// أسماء بتفتح مربع كتابة حتى لو مش موجودة في الشجرة (نفس قائمة الويب)،
+/// عشان أي عمل قديم متسجل بـ«أخرى» يفضل يتعامل زي «غير ذلك».
+const Set<String> kCustomCategoryNames = {'غير ذلك', 'لغات أخرى', 'أخرى'};
+
 List<CatNode> subsOf(String main) => _find(kCategoryTree, main)?.children ?? const [];
 List<CatNode> optsOf(String main, String sub) => _find(subsOf(main), sub)?.children ?? const [];
 bool isOtherNode(String main, [String sub = '', String opt = '']) {
   if (main.isEmpty) return false;
+  final deepest = opt.isNotEmpty ? opt : (sub.isNotEmpty ? sub : main);
+  if (kCustomCategoryNames.contains(deepest)) return true;
   final m = _find(kCategoryTree, main);
   if (sub.isEmpty) return m?.other ?? false;
   final s = _find(m?.children ?? const [], sub);
