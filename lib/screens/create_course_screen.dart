@@ -30,6 +30,16 @@ class _LessonDraft {
 
 /// إضافة كورس جديد من التطبيق: بيانات الكورس + غلاف + دروس (فيديو لكل درس) تُرفع إلى R2.
 /// يُحفظ الكورس بحالة `pending` وينتظر اعتماد الإدارة قبل ظهوره للعامة.
+/// نص إقرار الملكية الفكرية (بنص المستخدم حرفيًا) ونسخته.
+/// النسخة بتتسجل مع كل كورس عشان لو الصياغة اتغيرت نعرف كل واحد وافق على أنهي نسخة.
+const String kIpDeclarationVersion = '2026-12-18';
+const String kIpDeclarationText =
+    'أقر بأن هذا الكورس من تأليفي وإنشائي، وأنني صاحبه الوحيد، وأن محتواه وملفاته ليست مملوكة لأي شخص أو جهة أخرى، ولم أنشره أو أبيعه باسم غيري. وأتحمل المسؤولية الكاملة عن المحتوى وعن أي مطالبة بحقوق ملكية فكرية من طرف آخر، وأوافق على حذف الكورس وإيقاف أرباحه فورًا إذا ثبت خلاف ذلك.';
+const String kIpDeclarationCheckboxLabel = 'أقر بكل ما سبق وأتحمل مسؤوليته';
+
+/// أقصى مدة صلاحية للكورس: 24 شهرًا (مفيش «مدى الحياة»).
+const int kMaxValidityMonths = 24;
+
 class CreateCourseScreen extends StatefulWidget {
   const CreateCourseScreen({super.key, this.previewPricing});
   /// جدول شرائح الكورس جاهز للقطات/الاختبارات بدون شبكة.
@@ -42,9 +52,8 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
   final _title = TextEditingController();
   final _desc = TextEditingController();
   final _price = TextEditingController(text: '0');
-  bool _lifetime = true;
   final _validityValue = TextEditingController(text: '6');
-  String _validityUnit = 'month';
+  bool _ipAccepted = false;
   CategoryChoice _choice = const CategoryChoice();
   File? _cover;
   String _coverName = 'cover.jpg';
@@ -203,7 +212,8 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
       return _toast(pricing.text('belowFloor').replaceAll('{price}', '${tier.floor}'));
     }
     final vv = int.tryParse(_validityValue.text.trim());
-    if (!_lifetime && (vv == null || vv < 1 || vv > 100)) return _toast('مدة الصلاحية رقم من 1 إلى 100');
+    if (vv == null || vv < 1 || vv > kMaxValidityMonths) return _toast('مدة الصلاحية من 1 إلى 24 شهرًا');
+    if (!_ipAccepted) return _toast('لازم توافق على إقرار الملكية الفكرية قبل الإرسال');
     if (_choice.isEmpty || (isOtherNode(_choice.main, _choice.sub, _choice.opt) && _choice.custom.isEmpty)) return _toast('اختر قسم الكورس');
     if (_cover == null) return _toast('اختر صورة غلاف للكورس');
     final lessons = _lessons.where((l) => l.video != null).toList();
@@ -242,9 +252,18 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
         'price': price,
         'capacityTier': tier.id,
         'capacityGb': tier.gb,
-        'lifetime': _lifetime,
-        'validityValue': _lifetime ? 0 : vv,
-        'validityUnit': _lifetime ? '' : _validityUnit,
+        // مفيش «مدى الحياة»: أقصى مدة 24 شهرًا، والوحدة شهر دايمًا.
+        'lifetime': false,
+        'validityValue': vv,
+        'validityUnit': 'month',
+        'ipDeclaration': {
+          'accepted': true,
+          'acceptedBy': user.uid,
+          'acceptedAt': DateTime.now().toIso8601String(),
+          'version': kIpDeclarationVersion,
+          'text': kIpDeclarationText,
+        },
+        'ipDeclarationVersion': kIpDeclarationVersion,
         ..._choice.toFields(),
         'thumbnailUrl': cover['token'] ?? cover['key'],
         'coverKey': cover['key'],
@@ -385,24 +404,14 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
                 ],
                 TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'السعر (ج.م)', helperText: _tier == null ? 'اختر سعة الكورس أولا' : _tier!.floorLine)),
                 const SizedBox(height: 12),
-                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('صلاحية الكورس مدى الحياة'), value: _lifetime, onChanged: (v) => setState(() => _lifetime = v)),
-                if (!_lifetime)
-                  Row(children: [
-                    Expanded(child: TextField(controller: _validityValue, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المدة (1 - 100)'))),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: _validityUnit,
-                        decoration: const InputDecoration(labelText: 'الوحدة'),
-                        items: const [
-                          DropdownMenuItem(value: 'day', child: Text('يوم')),
-                          DropdownMenuItem(value: 'month', child: Text('شهر')),
-                          DropdownMenuItem(value: 'year', child: Text('سنة')),
-                        ],
-                        onChanged: (v) => setState(() => _validityUnit = v ?? 'month'),
-                      ),
-                    ),
-                  ]),
+                TextField(
+                  controller: _validityValue,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'مدة صلاحية الكورس بالشهور (1 - 24)',
+                    helperText: 'أقصى مدة 24 شهرًا — مفيش صلاحية مدى الحياة.',
+                  ),
+                ),
                 const SizedBox(height: 12),
                 CategoryPicker(value: _choice, onChanged: (c) => setState(() => _choice = c)),
                 OutlinedButton.icon(
@@ -436,7 +445,23 @@ class _CreateCourseScreenState extends State<CreateCourseScreen> {
                   ),
                 ),
                 const SizedBox(height: 18),
-                ElevatedButton(onPressed: _submit, child: const Text('حفظ وإرسال للمراجعة')),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: AppColors.accentLight, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    const Text(kIpDeclarationText, style: TextStyle(fontSize: 12.5, height: 1.7, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _ipAccepted,
+                      onChanged: (v) => setState(() => _ipAccepted = v ?? false),
+                      title: const Text(kIpDeclarationCheckboxLabel, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton(onPressed: _ipAccepted ? _submit : null, child: const Text('حفظ وإرسال للمراجعة')),
               ]),
       ),
     );
