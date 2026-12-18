@@ -149,13 +149,20 @@ class _AddWorkScreenState extends State<AddWorkScreen> {
           'reviewedByName': FieldValue.delete(),
           'reviewedAt': FieldValue.delete(),
         });
-        // سجل المراجعات: كل إعادة إرسال بتتسجل بقرار resubmitted.
-        await FirebaseFirestore.instance.collection('portfolio').doc(widget.editId).collection('reviews').add({
-          'reviewerId': user.uid,
-          'reviewerName': user.displayName ?? '',
-          'decision': 'resubmitted',
-          'reviewedAt': now,
-        });
+        // سجل المراجعات: مصفوفة reviewLog على مستند العمل (arrayUnion)، مش subcollection.
+        // لو الإضافة فشلت لأي سبب بنكمّل — إعادة الإرسال نفسها لازم تنجح.
+        try {
+          await FirebaseFirestore.instance.collection('portfolio').doc(widget.editId).update({
+            'reviewLog': FieldValue.arrayUnion([
+              {
+                'reviewerId': user.uid,
+                'reviewerName': user.displayName ?? '',
+                'decision': 'resubmitted',
+                'reviewedAt': now,
+              }
+            ]),
+          });
+        } catch (_) {}
       } else {
         await FirebaseFirestore.instance.collection('portfolio').add({
           'mufhemId': user.uid,
