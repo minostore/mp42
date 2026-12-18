@@ -1,5 +1,6 @@
 import '../widgets/copy_error.dart';
 import '../services/session_recorder.dart';
+import '../services/session_telemetry.dart';
 import '../services/istifham_session_service.dart';
 import '../services/pricing_service.dart';
 import '../services/pip_service.dart';
@@ -423,6 +424,16 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
       engine.registerEventHandler(RtcEngineEventHandler(
         onJoinChannelSuccess: (connection, elapsed) async {
           if (mounted) setState(() { _joined = true; _busy = false; });
+          // سجل الجلسات: بدء التسجيل بعد نجاح الدخول للقناة.
+          unawaited(SessionTelemetryService.instance.start(
+            sessionId: widget.sessionId ?? widget.requestId ?? widget.channel,
+            kind: widget.groupId != null ? SessionKind.group : SessionKind.istifham,
+            role: widget.moderator ? 'moderator' : 'participant',
+            userId: widget.uid.toString(),
+            micOn: !_muted,
+            cameraOn: !_cameraOff,
+            screenSharing: _sharingScreen,
+          ));
           try {
             _streamId = await engine.createDataStream(const DataStreamConfig(syncWithAudio: false, ordered: true));
             _sendHello();
@@ -430,6 +441,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           _startDeviceRecording();
         },
         onUserJoined: (connection, remoteUid, elapsed) {
+          SessionTelemetryService.instance.userJoined(remoteUid);
           if (mounted) setState(() => _remoteUsers.add(remoteUid));
           _sendHello(); // يعرّف المنضم الجديد باسمي
           // المدرّس يعيد إرسال حالة السبورة/الملف للمنضم الجديد
@@ -440,12 +452,28 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           }
         },
         onUserOffline: (connection, remoteUid, reason) {
+          SessionTelemetryService.instance.userLeft(remoteUid, reason: reason.name);
           if (mounted) setState(() { _remoteUsers.remove(remoteUid); _names.remove(remoteUid); });
+        },
+        onRtcStats: (connection, stats) {
+          // rtt وفقد الحزم: النبضة بتاخد آخر قيمة منهم.
+          SessionTelemetryService.instance.rtcStats(
+            gatewayRtt: stats.gatewayRtt,
+            txPacketLossRate: stats.txPacketLossRate,
+            rxPacketLossRate: stats.rxPacketLossRate,
+          );
+        },
+        onNetworkQuality: (connection, remoteUid, txQuality, rxQuality) {
+          SessionTelemetryService.instance.networkQuality(remoteUid, txQuality.name, rxQuality.name);
+        },
+        onRemoteVideoStateChanged: (connection, remoteUid, state, reason, elapsed) {
+          SessionTelemetryService.instance.remoteVideoState(remoteUid, state.name, reason.name);
         },
         onStreamMessage: (connection, remoteUid, streamId, data, length, sentTs) {
           _onData(data, remoteUid);
         },
         onError: (err, msg) {
+          SessionTelemetryService.instance.agoraError(err.name, msg);
           String text = 'خطأ Agora: $err ${msg ?? ''}';
           if (err == ErrorCodeType.errInvalidToken) {
             text = 'ERR_INVALID_TOKEN: التوكن غير صالح. غالبًا AGORA_APP_ID أو AGORA_APP_CERTIFICATE في Firebase Functions من مشروع Agora مختلف، أو الشهادة اتغيّرت. راجعهم وأعد نشر الدوال.';
@@ -455,6 +483,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           if (mounted) setState(() { _error = text; _busy = false; });
         },
         onConnectionStateChanged: (connection, state, reason) {
+          SessionTelemetryService.instance.connectionStateChanged(state.name, reason.name);
           if (reason == ConnectionChangedReasonType.connectionChangedInvalidToken && mounted) {
             setState(() {
               _error = 'التوكن مرفوض من Agora (Invalid Token). تأكد إن App ID والـ Certificate لنفس المشروع.';
@@ -511,6 +540,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
       await engine.updateChannelMediaOptions(const ChannelMediaOptions(publishMicrophoneTrack: false));
     }
     if (mounted) setState(() => _muted = !on);
+    SessionTelemetryService.instance.mediaState(micOn: on);
     _sendState();
   }
 
@@ -533,6 +563,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
       await engine.stopPreview();
     }
     if (mounted) setState(() => _cameraOff = !on);
+    SessionTelemetryService.instance.mediaState(cameraOn: on);
     _sendState();
   }
 
@@ -621,6 +652,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           publishCameraTrack: false,
         ));
         if (mounted) setState(() => _sharingScreen = true);
+        SessionTelemetryService.instance.mediaState(screenSharing: true);
       } else {
         await engine.stopScreenCapture();
         await engine.updateChannelMediaOptions(ChannelMediaOptions(
@@ -629,6 +661,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           publishCameraTrack: !_cameraOff,
         ));
         if (mounted) setState(() => _sharingScreen = false);
+        SessionTelemetryService.instance.mediaState(screenSharing: false);
         _ensureRecording(); // استكمال تسجيل الفيديو بعد انتهاء المشاركة
       }
     } catch (e) {
@@ -999,6 +1032,10 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
     }
     final lastOut = _remoteUsers.isEmpty;
     try { await _engine?.leaveChannel(); } catch (_) {}
+    await SessionTelemetryService.instance.end(
+      reason: SessionEndReason.left,
+      endedBy: widget.moderator ? 'moderator' : 'me',
+    );
     // جلسة استفهام: آخر من يخرج يُنهي التسجيل ويحفظه للإدارة
     final rid = widget.requestId;
     if (rid != null && lastOut) {
@@ -1113,6 +1150,10 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
 
   @override
   void dispose() {
+    // لو الشاشة اتقفلت من غير خروج طبيعي: نسجل آخر حالة معروفة كخروج مفاجئ.
+    if (SessionTelemetryService.instance.isRunning) {
+      unawaited(SessionTelemetryService.instance.abrupt());
+    }
     _sessionTick?.cancel();
     _sessionPoll?.cancel();
     _sessionSub?.cancel();
