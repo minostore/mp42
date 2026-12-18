@@ -26,6 +26,7 @@ class NotificationRouter {
         return '/requests/$refId';
       }
       if (refType == 'course' || refType == 'courses') return '/course/$refId';
+      if (refType == 'portfolio' || refType == 'portfolioItem' || refType == 'work') return '/portfolio/$refId';
       if (refType == 'group' || refType == 'groups') return '/group/$refId';
       if (refType == 'certificate') return '/certificates';
     }
@@ -67,6 +68,7 @@ class NotificationRouter {
       if (type == 'app_release_pending' || type.startsWith('admin_') || type == 'campaign') {
         return '/notifications';
       }
+      if (type.startsWith('portfolio_') || type.startsWith('work_')) return '/portfolio/mine';
       if (type.startsWith('group_')) return '/groups';
       if (type.startsWith('offer_')) return '/offers/mine';
       if (type.startsWith('istifham_') || type.startsWith('request_') || type.startsWith('session_') || type.startsWith('meeting_')) {

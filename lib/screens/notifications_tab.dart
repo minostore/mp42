@@ -80,6 +80,7 @@ class _NotificationsTabState extends State<NotificationsTab> with SingleTickerPr
     if (type.startsWith('istifham_')) return Icons.help_outline;
     if (type.startsWith('session_')) return Icons.videocam_outlined;
     if (type.startsWith('group_')) return Icons.groups_outlined;
+    if (type.startsWith('portfolio_') || type.startsWith('work_')) return Icons.video_library_outlined;
     if (type.startsWith('course_')) return Icons.school_outlined;
     if (type.startsWith('wallet_')) return Icons.account_balance_wallet_outlined;
     if (type.startsWith('refund_') || type == 'purchase_completed') return Icons.currency_exchange;
