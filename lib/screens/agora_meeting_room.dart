@@ -428,7 +428,9 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           unawaited(SessionTelemetryService.instance.start(
             sessionId: widget.sessionId ?? widget.requestId ?? widget.channel,
             kind: widget.groupId != null ? SessionKind.group : SessionKind.istifham,
-            role: widget.moderator ? 'moderator' : 'participant',
+            groupId: widget.groupId,
+            requestId: widget.requestId,
+            role: widget.moderator ? 'mufhem' : 'mustafhem',
             userId: widget.uid.toString(),
             micOn: !_muted,
             cameraOn: !_cameraOff,
@@ -1034,7 +1036,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
     try { await _engine?.leaveChannel(); } catch (_) {}
     await SessionTelemetryService.instance.end(
       reason: SessionEndReason.left,
-      endedBy: widget.moderator ? 'moderator' : 'me',
+      endedBy: widget.moderator ? 'mufhem' : 'mustafhem',
     );
     // جلسة استفهام: آخر من يخرج يُنهي التسجيل ويحفظه للإدارة
     final rid = widget.requestId;

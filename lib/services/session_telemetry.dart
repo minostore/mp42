@@ -4,75 +4,81 @@ import 'dart:convert';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
-import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'api_functions.dart';
 
 /// نوع الجلسة: استفهام (محاضرة) أو مجموعة.
 enum SessionKind { istifham, group }
 
-/// وضع الوسائط داخل الجلسة.
-enum SessionMediaMode { audioOnly, audioVideo, screenShare }
+/// سبب انتهاء الجلسة — نفس قيم العقد: left · disconnected · timeout · kicked · ended · app_closed · unknown
+enum SessionEndReason { left, disconnected, timeout, kicked, ended, app_closed, unknown }
 
-/// سبب انتهاء الجلسة.
-enum SessionEndReason { left, endedByModerator, disconnected, appClosed, error, unknown }
-
-/// الوجهة اللي السجل بيتبعت لها. لسه فاضي لحد ما عقد الويب يوصل:
-/// التطبيق بيجمع ويسجل محليًا، ولما العقد يوصل بنعمل Adapter واحد
-/// (SessionTelemetryService.toContract) ونربط الـsink.
-abstract class SessionTelemetrySink {
-  Future<void> send(Map<String, dynamic> session);
-}
-
-/// سجل جلسات الاتصال: نبضة كل ٣٠ ثانية + أحداث Agora + بداية/نهاية الجلسة.
+/// سجل جلسات الاتصال على العقد المتفق عليه مع المنصة:
+/// - `sessionLogStart` عند الدخول (السيرفر بيفتح السجل تلقائي، فالنداء اختياري).
+/// - `sessionHeartbeat` كل ٣٠ ثانية (أقصى معدل مسموح ٢٠ ثانية لكل مستخدم).
+/// - `sessionEvent` بدفعات حتى ٥٠ حدث (join · leave · error · reconnect · media_change · screen_share · network).
+/// - `sessionLogEnd` عند الخروج.
+/// - `sessionLogBatch` لدفعة الجلسات اللي اتحفظت محليًا (حتى ٤٠).
 ///
-/// كل حاجة بتتخزن بشكل محايد (أسماء داخلية) لحد ما العقد يوصل، وبيتسجل محليًا
-/// كمان عشان خروج مفاجئ أو انقطاع ما يضيّعش السجل.
+/// كل حاجة بتتسجل محليًا كمان، فلو الشبكة قطعت أو التطبيق قفل فجأة السجل مايضيعش.
 class SessionTelemetryService {
   SessionTelemetryService._();
   static final SessionTelemetryService instance = SessionTelemetryService._();
 
-  /// الوجهة (تتحدد لما العقد يوصل). من غيرها السجل بيتخزن محليًا بس.
-  SessionTelemetrySink? sink;
+  /// إيقاف الإرسال للسيرفر (للاختبارات أو لو حبينا نجمّع محليًا بس).
+  bool uploadEnabled = true;
 
   static const Duration heartbeatEvery = Duration(seconds: 30);
   static const String _queueKey = 'session_telemetry_queue_v1';
-  static const int _maxQueued = 30; // آخر ٣٠ جلسة على الأكثر
+  static const int _maxQueued = 40; // حد الـsessionLogBatch
+  static const int _maxEventsPerBatch = 50; // حد الـsessionEvent
 
   Timer? _timer;
+  String? _sessionLogId;
   String? _sessionId;
   SessionKind? _kind;
-  String _role = 'participant';
+  String? _groupId;
+  String? _requestId;
+  String _role = 'unknown';
   String _userId = '';
   String _appVersion = '';
-  String _platform = 'android';
+  String _deviceModel = '';
+  String _osVersion = '';
   DateTime? _startedAt;
-  DateTime? _endedAt;
   bool _ended = false;
+  bool _flushing = false;
 
-  // حالة الوسائط والحالة المعروفة الأخيرة
+  // حالة الوسائط
   bool _mic = false;
   bool _camera = false;
   bool _screen = false;
+
+  // آخر إحصائيات
   int? _rttMs;
   double? _packetLossPct;
   String _network = '';
+  String? _networkQuality;
   int? _batteryPct;
-  String? _lastNetworkQualityTx;
-  String? _lastNetworkQualityRx;
   String? _lastConnectionState;
 
-  final List<Map<String, dynamic>> _events = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _pendingEvents = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> _heartbeats = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _events = <Map<String, dynamic>>[];
 
   bool get isRunning => _sessionId != null && !_ended;
-  String? get sessionId => _sessionId;
+  String? get sessionLogId => _sessionLogId;
 
-  /// بدء الجلسة. بيتنادى بعد نجاح الدخول للقناة.
+  // ============================ دورة الحياة ============================
+
+  /// بدء الجلسة بعد نجاح الدخول للقناة.
   Future<void> start({
     required String sessionId,
     required SessionKind kind,
-    String role = 'participant',
+    String? groupId,
+    String? requestId,
+    String role = 'unknown',
     String userId = '',
     bool micOn = false,
     bool cameraOn = false,
@@ -81,70 +87,103 @@ class SessionTelemetryService {
     if (isRunning) await end(reason: SessionEndReason.unknown, endedBy: 'unknown');
     _sessionId = sessionId;
     _kind = kind;
-    _role = role;
+    _groupId = groupId;
+    _requestId = requestId;
+    _role = _normalizeRole(role);
     _userId = userId;
-    _ended = false;
-    _endedAt = null;
     _startedAt = DateTime.now();
+    _ended = false;
     _mic = micOn;
     _camera = cameraOn;
     _screen = screenSharing;
     _rttMs = null;
     _packetLossPct = null;
-    _lastNetworkQualityTx = null;
-    _lastNetworkQualityRx = null;
+    _networkQuality = null;
     _lastConnectionState = null;
-    _events.clear();
+    _pendingEvents.clear();
     _heartbeats.clear();
+    _events.clear();
+
     await _loadDeviceInfo();
+
+    // محاولة تفريغ الجلسات القديمة المحفوظة محليًا (late:true).
+    unawaited(flushPending());
+
+    // نداء اختياري: السيرفر بيفتح السجل تلقائي، ولو رجع id بنستخدمه.
+    _sessionLogId = await _logStart();
+
     _timer?.cancel();
     _timer = Timer.periodic(heartbeatEvery, (_) => heartbeat());
     await heartbeat();
   }
 
-  /// نبضة واحدة (٣٠ ثانية). بتتنادى تلقائيًا وبتحتاجش تدخّل.
+  /// نبضة كل ٣٠ ثانية.
   Future<void> heartbeat() async {
     if (_sessionId == null || _ended) return;
     await _refreshNetwork();
     await _refreshBattery();
-    _heartbeats.add(<String, dynamic>{
-      'at': DateTime.now().toIso8601String(),
-      'network': _network,
+    final at = DateTime.now().toIso8601String();
+    final payload = <String, dynamic>{
+      'sessionLogId': _sessionLogId,
+      'at': at,
       'rttMs': _rttMs,
       'packetLossPct': _packetLossPct,
-      'mic': _mic,
-      'camera': _camera,
-      'screenShare': _screen,
+      'networkQuality': _networkQuality,
+      'networkType': _network,
+      'mediaMode': _mediaModeMap(),
+      'audioOnly': !_camera && !_screen,
+      'cameraOn': _camera,
+      'screenSharing': _screen,
       'appVersion': _appVersion,
+      'deviceModel': _deviceModel,
+      'osVersion': _osVersion,
       'batteryPct': _batteryPct,
-      'networkQualityTx': _lastNetworkQualityTx,
-      'networkQualityRx': _lastNetworkQualityRx,
-    });
+      'role': _role,
+    };
+    _heartbeats.add(payload);
+    // النبضة بتتمم كمان على الأحداث المعلّقة.
+    await _flushEvents();
+    if (!uploadEnabled || _sessionLogId == null) return;
+    try {
+      await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('sessionHeartbeat')
+          .call<Map<String, dynamic>>(payload)
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      // فشل النبضة مش مشكلة: السجل الكامل بيتحفظ محليًا وبيتبعت في batch.
+    }
   }
 
-  /// تحديث حالة الوسائط (مايك/كاميرا/مشاركة شاشة) — بيتسجل كحدث لو اتغيرت.
+  /// تحديث حالة الوسائط.
   void mediaState({bool? micOn, bool? cameraOn, bool? screenSharing}) {
     if (_sessionId == null || _ended) return;
     final changed = <String, dynamic>{};
     if (micOn != null && micOn != _mic) {
       _mic = micOn;
-      changed['mic'] = micOn;
+      changed['audio'] = micOn;
     }
     if (cameraOn != null && cameraOn != _camera) {
       _camera = cameraOn;
-      changed['camera'] = cameraOn;
+      changed['video'] = cameraOn;
     }
     if (screenSharing != null && screenSharing != _screen) {
       _screen = screenSharing;
       changed['screenShare'] = screenSharing;
     }
-    if (changed.isNotEmpty) {
-      changed['mediaMode'] = mediaMode.name;
-      event('media_state_changed', data: changed);
-    }
+    if (changed.isEmpty) return;
+    final isScreen = changed.containsKey('screenShare');
+    _addEvent(
+      isScreen ? 'screen_share' : 'media_change',
+      source: 'client',
+      data: {
+        ...changed,
+        'mediaMode': _mediaModeMap(),
+        'audioOnly': !_camera && !_screen,
+      },
+    );
   }
 
-  /// إحصاءات Agora (onRtcStats) — بتحدّث rtt وفقد الحزم اللي النبضة بتاخدها.
+  /// إحصاءات Agora (onRtcStats).
   void rtcStats({int? gatewayRtt, int? txPacketLossRate, int? rxPacketLossRate}) {
     if (_sessionId == null || _ended) return;
     if (gatewayRtt != null) _rttMs = gatewayRtt;
@@ -157,121 +196,195 @@ class SessionTelemetryService {
     }
   }
 
-  // ===== أحداث Agora =====
-  void userJoined(int uid) => event('user_joined', data: {'uid': uid});
+  // ============================ أحداث Agora ============================
 
-  void userLeft(int uid, {String? reason}) => event('user_left', data: {'uid': uid, 'reason': reason});
+  void userJoined(int uid) => _addEvent('join', source: 'sdk', data: {'uid': uid, 'name': 'user_joined'});
+
+  void userLeft(int uid, {String? reason}) => _addEvent(
+        'leave',
+        source: 'sdk',
+        data: {'uid': uid, 'leaveReason': _leaveReason(reason)},
+      );
 
   void connectionStateChanged(String state, String reason) {
     if (_lastConnectionState == state) return;
     _lastConnectionState = state;
-    event('connection_state_changed', data: {'state': state, 'reason': reason});
+    final st = state.toLowerCase();
+    final type = (st.contains('reconnect') || st.contains('connecting')) ? 'reconnect' : 'network';
+    _addEvent(type, source: 'sdk', data: {'state': state, 'reason': reason, 'name': 'connection_state_changed'});
   }
 
   void networkQuality(int uid, String txQuality, String rxQuality) {
-    _lastNetworkQualityTx = txQuality;
-    _lastNetworkQualityRx = rxQuality;
-    event('network_quality', data: {'uid': uid, 'tx': txQuality, 'rx': rxQuality});
+    _networkQuality = txQuality;
+    _addEvent('network', source: 'network', data: {'uid': uid, 'tx': txQuality, 'rx': rxQuality});
   }
 
-  void agoraError(String code, String? message) => event('agora_error', data: {'code': code, 'message': message ?? ''});
+  void agoraError(String code, String? message) => _addEvent(
+        'error',
+        source: 'sdk',
+        data: {'code': code, 'message': message ?? ''},
+      );
 
-  void remoteVideoState(int uid, String state, String reason) => event('remote_video_state_changed', data: {'uid': uid, 'state': state, 'reason': reason});
+  void remoteVideoState(int uid, String state, String reason) => _addEvent(
+        'media_change',
+        source: 'sdk',
+        data: {'uid': uid, 'state': state, 'reason': reason, 'name': 'remote_video_state_changed'},
+      );
 
-  void remoteAudioState(int uid, String state, String reason) => event('remote_audio_state_changed', data: {'uid': uid, 'state': state, 'reason': reason});
+  void remoteAudioState(int uid, String state, String reason) => _addEvent(
+        'media_change',
+        source: 'sdk',
+        data: {'uid': uid, 'state': state, 'reason': reason, 'name': 'remote_audio_state_changed'},
+      );
 
-  /// حدث عام بأي اسم — للتوثيق والتوسعة.
-  void event(String name, {Map<String, dynamic>? data}) {
-    if (_sessionId == null) return;
-    _events.add(<String, dynamic>{
-      'at': DateTime.now().toIso8601String(),
-      'name': name,
-      if (data != null && data.isNotEmpty) 'data': data,
-    });
-  }
+  // ============================ النهاية ============================
 
-  SessionMediaMode get mediaMode {
-    if (_screen) return SessionMediaMode.screenShare;
-    if (_camera) return SessionMediaMode.audioVideo;
-    return SessionMediaMode.audioOnly;
-  }
-
-  /// إنهاء الجلسة بشكل طبيعي وتسليم السجل.
-  Future<void> end({
-    required SessionEndReason reason,
-    String? endedBy,
-  }) async {
+  /// إنهاء طبيعي.
+  Future<void> end({required SessionEndReason reason, String? endedBy}) async {
     if (_sessionId == null || _ended) return;
     _ended = true;
-    _endedAt = DateTime.now();
     _timer?.cancel();
     _timer = null;
-    // نبضة أخيرة عشان الحالة المعروفة تبقى محدّثة لحظة الخروج.
     await heartbeat();
-    final record = _record(reason: reason, endedBy: endedBy);
-    await _deliver(record);
+    await _flushEvents();
+    final endReason = reason.name;
+    final by = endedBy ?? 'unknown';
+    if (uploadEnabled && _sessionLogId != null) {
+      try {
+        await FirebaseFunctions.instanceFor(region: 'us-central1')
+            .httpsCallable('sessionLogEnd')
+            .call<Map<String, dynamic>>({
+          'sessionLogId': _sessionLogId,
+          'endReason': endReason,
+          'endedBy': by,
+          'summary': _summary(),
+        }).timeout(const Duration(seconds: 12));
+        _reset();
+        return;
+      } catch (_) {
+        // فشل الإنهاء: بنحفظ الجلسة كاملة في الطابور وتتبعت batch بعدين.
+      }
+    }
+    await _enqueue(_sessionRecord(endReason: endReason, endedBy: by));
     _reset();
   }
 
-  /// خروج مفاجئ (إغلاق التطبيق/انقطاع/تدمير الشاشة): بنسجل آخر حالة معروفة.
-  Future<void> abrupt({String reason = 'abrupt_exit'}) async {
+  /// خروج مفاجئ (إغلاق التطبيق/انقطاع/تدمير الشاشة).
+  Future<void> abrupt() async {
     if (_sessionId == null || _ended) return;
-    _ended = true;
-    _endedAt = DateTime.now();
-    _timer?.cancel();
-    _timer = null;
-    final record = _record(reason: SessionEndReason.appClosed, endedBy: 'unknown', extraEndReason: reason);
-    await _deliver(record);
-    _reset();
+    await end(reason: SessionEndReason.app_closed, endedBy: 'unknown');
   }
 
-  Map<String, dynamic> _record({required SessionEndReason reason, String? endedBy, String? extraEndReason}) {
-    return <String, dynamic>{
-      'sessionId': _sessionId,
-      'kind': _kind?.name,
-      'role': _role,
-      'userId': _userId,
-      'appVersion': _appVersion,
-      'platform': _platform,
-      'startedAt': _startedAt?.toIso8601String(),
-      'endedAt': _endedAt?.toIso8601String(),
-      'mediaMode': mediaMode.name,
-      'endedBy': endedBy ?? 'unknown',
-      'endReason': (extraEndReason ?? reason.name),
-      'lastKnown': <String, dynamic>{
-        'network': _network,
-        'rttMs': _rttMs,
-        'packetLossPct': _packetLossPct,
-        'mic': _mic,
-        'camera': _camera,
+  // ============================ الداخل ============================
+
+  void _addEvent(String type, {required String source, Map<String, dynamic>? data}) {
+    if (_sessionId == null) return;
+    final e = <String, dynamic>{
+      'type': type,
+      'source': source,
+      'at': DateTime.now().toIso8601String(),
+      if (data != null) ...data,
+    };
+    _pendingEvents.add(e);
+    _events.add(e);
+    // الأخطاء بتتبعت فورًا، والباقي بيتجمع لحد النبضة أو ٥٠ حدث.
+    if (type == 'error' || _pendingEvents.length >= _maxEventsPerBatch) {
+      unawaited(_flushEvents());
+    }
+  }
+
+  Future<void> _flushEvents() async {
+    if (_pendingEvents.isEmpty) return;
+    final batch = List<Map<String, dynamic>>.from(_pendingEvents.take(_maxEventsPerBatch));
+    _pendingEvents.removeRange(0, batch.length);
+    if (!uploadEnabled || _sessionLogId == null) return;
+    try {
+      await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('sessionEvent')
+          .call<Map<String, dynamic>>({'sessionLogId': _sessionLogId, 'events': batch})
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      // منرجعهم أول القايمة عشان يتحاولوا تاني مع النبضة الجاية.
+      _pendingEvents.insertAll(0, batch);
+    }
+  }
+
+  Future<String?> _logStart() async {
+    if (!uploadEnabled) return null;
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('sessionLogStart')
+          .call<Map<String, dynamic>>({
+        'groupId': _groupId,
+        'requestId': _requestId,
+        'role': _role,
+        'mediaMode': _mediaModeMap(),
+        'startedAt': _startedAt?.toIso8601String(),
+      }).timeout(const Duration(seconds: 12));
+      final id = (res.data['sessionLogId'] ?? '').toString();
+      return id.isEmpty ? null : id;
+    } catch (_) {
+      return null; // السيرفر بيفتح السجل بنفسه؛ هنكمل ونبعت batch في الآخر.
+    }
+  }
+
+  Map<String, dynamic> _mediaModeMap() => <String, dynamic>{
+        'audio': _mic,
+        'video': _camera,
         'screenShare': _screen,
-        'batteryPct': _batteryPct,
-        'connectionState': _lastConnectionState,
-        'networkQualityTx': _lastNetworkQualityTx,
-        'networkQualityRx': _lastNetworkQualityRx,
-      },
-      'events': List<Map<String, dynamic>>.from(_events),
-      'heartbeats': List<Map<String, dynamic>>.from(_heartbeats),
+      };
+
+  Map<String, dynamic> _summary() => <String, dynamic>{
+        'events': _events.length,
+        'heartbeats': _heartbeats.length,
+        'mediaMode': _mediaModeMap(),
+        'appVersion': _appVersion,
+      };
+
+  Map<String, dynamic> _sessionRecord({required String endReason, required String endedBy}) {
+    return <String, dynamic>{
+      'kind': _kind?.name,
+      'groupId': _groupId,
+      'requestId': _requestId,
+      'title': null,
+      'room': _sessionId,
+      'hostUid': _role == 'mufhem' ? _userId : null,
+      'mediaMode': _mediaModeMap(),
+      'startedAt': _startedAt?.toIso8601String(),
+      'endedAt': DateTime.now().toIso8601String(),
+      'endedBy': endedBy,
+      'endReason': endReason,
+      'participants': _participants(),
+      'errors': _events.where((e) => e['type'] == 'error').toList(),
+      'appSummary': _summary(),
     };
   }
 
-  /// تسليم السجل: لو فيه sink بنبعته، وأي فشل بيرجع للطابور المحلي.
-  Future<void> _deliver(Map<String, dynamic> record) async {
-    final s = sink;
-    if (s != null) {
-      try {
-        await s.send(toContract(record));
-        return;
-      } catch (_) {
-        // فشل الإرسال: بنحفظه محليًا ونكمّل.
-      }
+  /// المشاركون: من أحداث الدخول والخروج + صاحب الجهاز.
+  List<Map<String, dynamic>> _participants() {
+    final ids = <String>{if (_userId.isNotEmpty) _userId};
+    for (final e in _events) {
+      final uid = e['uid'];
+      if (uid != null) ids.add(uid.toString());
     }
-    await _enqueue(record);
+    return ids.map((id) => <String, dynamic>{'uid': id}).toList();
   }
 
-  /// تحويل السجل لشكل العقد. **لسه مش متظبط** لحد ما عقد الويب يوصل —
-  /// ده المكان الوحيد اللي بيتغير فيه أسماء الحقول.
-  Map<String, dynamic> toContract(Map<String, dynamic> record) => record;
+  String _normalizeRole(String r) {
+    const ok = {'mufhem', 'mustafhem', 'owner', 'editor', 'student', 'admin', 'unknown'};
+    return ok.contains(r) ? r : 'unknown';
+  }
+
+  /// سبب خروج الطرف الآخر من Agora → leaveReason في العقد.
+  String _leaveReason(String? agoraReason) {
+    final r = (agoraReason ?? '').toLowerCase();
+    if (r.contains('quit')) return 'left';
+    if (r.contains('dropped')) return 'disconnected';
+    if (r.contains('become')) return 'timeout';
+    return 'unknown';
+  }
+
+  // ============================ الطابور المحلي ============================
 
   Future<void> _enqueue(Map<String, dynamic> record) async {
     try {
@@ -285,43 +398,53 @@ class SessionTelemetryService {
     } catch (_) {}
   }
 
-  /// السجلات المحفوظة (للتشخيص، ولما الـsink يتظبط بيتبعت اللي فيها).
   Future<List<Map<String, dynamic>>> pending() async {
     try {
       final sp = await SharedPreferences.getInstance();
       final raw = sp.getStringList(_queueKey) ?? <String>[];
-      return raw.map((e) {
-        try {
-          return jsonDecode(e) as Map<String, dynamic>;
-        } catch (_) {
-          return <String, dynamic>{};
-        }
-      }).where((e) => e.isNotEmpty).toList();
+      return raw
+          .map((e) {
+            try {
+              return jsonDecode(e) as Map<String, dynamic>;
+            } catch (_) {
+              return <String, dynamic>{};
+            }
+          })
+          .where((e) => e.isNotEmpty)
+          .toList();
     } catch (_) {
       return <Map<String, dynamic>>[];
     }
   }
 
-  /// إرسال السجلات المعلّقة (بعد ما الـsink يتظبط).
+  /// إرسال الجلسات المحفوظة عبر sessionLogBatch (حتى ٤٠).
   Future<int> flushPending() async {
-    final s = sink;
-    if (s == null) return 0;
-    final items = await pending();
-    if (items.isEmpty) return 0;
-    final left = <String>[];
-    for (final item in items) {
-      try {
-        await s.send(toContract(item));
-      } catch (_) {
-        left.add(jsonEncode(item));
-      }
-    }
+    if (!uploadEnabled || _flushing) return 0;
+    _flushing = true;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setStringList(_queueKey, left);
-    } catch (_) {}
-    return items.length - left.length;
+      final items = await pending();
+      if (items.isEmpty) return 0;
+      final batch = items.take(_maxQueued).toList();
+      try {
+        await FirebaseFunctions.instanceFor(region: 'us-central1')
+            .httpsCallable('sessionLogBatch')
+            .call<Map<String, dynamic>>({'sessions': batch})
+            .timeout(const Duration(seconds: 25));
+      } catch (_) {
+        return 0; // نسيبه في الطابور للمرة الجاية.
+      }
+      final left = items.skip(batch.length).toList();
+      try {
+        final sp = await SharedPreferences.getInstance();
+        await sp.setStringList(_queueKey, left.map((e) => jsonEncode(e)).toList());
+      } catch (_) {}
+      return batch.length;
+    } finally {
+      _flushing = false;
+    }
   }
+
+  // ============================ معلومات الجهاز ============================
 
   Future<void> _loadDeviceInfo() async {
     try {
@@ -329,8 +452,9 @@ class SessionTelemetryService {
       _appVersion = info.version.isEmpty ? info.buildNumber : '${info.version}+${info.buildNumber}';
     } catch (_) {}
     try {
-      final d = await DeviceInfoPlugin().deviceInfo;
-      _platform = d.data['version.sdkInt'] != null ? 'android' : 'android';
+      final d = await DeviceInfoPlugin().androidInfo;
+      _deviceModel = '${d.manufacturer} ${d.model}'.trim();
+      _osVersion = 'Android ${d.version.release} (SDK ${d.version.sdkInt})';
     } catch (_) {}
     await _refreshNetwork();
     await _refreshBattery();
@@ -341,7 +465,7 @@ class SessionTelemetryService {
       final r = await Connectivity().checkConnectivity();
       _network = r.isEmpty ? 'unknown' : r.first.name;
     } catch (_) {
-      _network = _network.isEmpty ? 'unknown' : _network;
+      if (_network.isEmpty) _network = 'unknown';
     }
   }
 
@@ -354,19 +478,14 @@ class SessionTelemetryService {
 
   void _reset() {
     _sessionId = null;
+    _sessionLogId = null;
     _kind = null;
+    _groupId = null;
+    _requestId = null;
     _startedAt = null;
     _ended = false;
+    _pendingEvents.clear();
     _events.clear();
     _heartbeats.clear();
   }
-
-  /// للتشخيص فقط.
-  @visibleForTesting
-  Map<String, dynamic> debugState() => <String, dynamic>{
-        'running': isRunning,
-        'sessionId': _sessionId,
-        'events': _events.length,
-        'heartbeats': _heartbeats.length,
-      };
 }
