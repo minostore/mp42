@@ -46,6 +46,7 @@ dependencies:
   share_plus: ^10.0.0  # مشاركة PDF لأي تطبيق
   pdfx: 2.9.2   # مثبّت: النسخة 2.10.0 تحتاج vector_math أحدث من المتاح في Flutter 3.24.5
   phone_input: ^1.0.3
+  battery_plus: ^7.1.2
 
 dev_dependencies:
   flutter_test:
