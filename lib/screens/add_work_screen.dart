@@ -29,6 +29,7 @@ class _AddWorkScreenState extends State<AddWorkScreen> {
   File? _video, _thumb;
   String _videoName = '', _thumbName = '';
   String _existingVideoUrl = '', _existingThumbUrl = '';
+  String _existingVideoKey = '', _existingThumbKey = '';
   bool _busy = false;
   bool _loading = false;
   double _progress = 0;
@@ -67,6 +68,8 @@ class _AddWorkScreenState extends State<AddWorkScreen> {
         _choice = CategoryChoice.fromMap(d);
         _existingVideoUrl = (d['mediaUrl'] ?? '').toString();
         _existingThumbUrl = (d['thumbnailUrl'] ?? '').toString();
+        _existingVideoKey = (d['mediaKey'] ?? '').toString();
+        _existingThumbKey = (d['thumbKey'] ?? '').toString();
       });
     } catch (e) {
       if (mounted) _toast('تعذر تحميل بيانات العمل: $e');
@@ -108,16 +111,23 @@ class _AddWorkScreenState extends State<AddWorkScreen> {
     try {
       String videoUrl = _existingVideoUrl;
       String thumbUrl = _existingThumbUrl;
+      String videoKey = _existingVideoKey;
+      String thumbKey = _existingThumbKey;
+      // بنخزّن key كل ملف مع رابطه عشان نقدر نحذفه من R2 لما العمل يتشال أو الوسائط تتغير.
       if (_video != null) {
         final videoType = _videoName.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4';
-        videoUrl = await MediaUpload.uploadFile(
+        final up = await MediaUpload.uploadFileWithKey(
           kind: 'portfolio', file: _video!, fileName: _videoName, contentType: videoType,
           onProgress: (p) { if (mounted) setState(() => _progress = p); },
         );
+        videoUrl = up.publicUrl;
+        videoKey = up.key;
       }
       if (_thumb != null) {
         final thumbType = _thumbName.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-        thumbUrl = await MediaUpload.uploadFile(kind: 'portfolio', file: _thumb!, fileName: _thumbName, contentType: thumbType);
+        final up = await MediaUpload.uploadFileWithKey(kind: 'portfolio', file: _thumb!, fileName: _thumbName, contentType: thumbType);
+        thumbUrl = up.publicUrl;
+        thumbKey = up.key;
       }
       final now = DateTime.now().toIso8601String();
       if (_isEdit) {
@@ -128,15 +138,23 @@ class _AddWorkScreenState extends State<AddWorkScreen> {
           ..._choice.toFields(),
           'mediaUrl': videoUrl,
           'thumbnailUrl': thumbUrl,
+          'mediaKey': videoKey,
+          'thumbKey': thumbKey,
           'mediaType': 'video',
           'status': 'pending_approval',
           'updatedAt': now,
           'resubmittedAt': now,
           'rejectionReason': FieldValue.delete(),
-          'rejectReason': FieldValue.delete(),
-          'reviewNote': FieldValue.delete(),
           'reviewedBy': FieldValue.delete(),
+          'reviewedByName': FieldValue.delete(),
           'reviewedAt': FieldValue.delete(),
+        });
+        // سجل المراجعات: كل إعادة إرسال بتتسجل بقرار resubmitted.
+        await FirebaseFirestore.instance.collection('portfolio').doc(widget.editId).collection('reviews').add({
+          'reviewerId': user.uid,
+          'reviewerName': user.displayName ?? '',
+          'decision': 'resubmitted',
+          'reviewedAt': now,
         });
       } else {
         await FirebaseFirestore.instance.collection('portfolio').add({
@@ -147,6 +165,8 @@ class _AddWorkScreenState extends State<AddWorkScreen> {
           ..._choice.toFields(),
           'mediaUrl': videoUrl,
           'thumbnailUrl': thumbUrl,
+          'mediaKey': videoKey,
+          'thumbKey': thumbKey,
           'mediaType': 'video',
           'status': 'pending_approval',
           'createdAt': now,
