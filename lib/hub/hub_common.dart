@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import '../services/admin_view_mode.dart';
-import '../services/api_functions.dart';
-import '../services/role_cache.dart';
+import '../services/role_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -119,71 +118,44 @@ class EmptyHint extends StatelessWidget {
 /// دور الحساب في المنصة: users/{uid}.role  ->  mufhem | mustafhem
 /// في وضع رؤية حساب الإدارة بيتم استبدال الدور بالدور المعروض للرؤية (مفهم/مستفهم).
 ///
-/// الدور المحفوظ على الجهاز (`RoleCache`) هو نقطة البداية: بيظهر فورًا قبل ما
-/// مستند المستخدم يوصل، وبيفضل هو المعروض لو القراءة فشلت. قبل كده كان الافتراضي
-/// «مستفهم»، فأي تعطيل في القراءة (شبكة/صلاحيات/أول فتح) كان بيقلب الحساب لمستفهم
-/// ويخفي المجموعات و«عروضي» لحد ما القراءة تنجح.
+/// المصدر هو السيرفر ([RoleService]): الكاش المحلي للعرض السريع بس، وأي قيمة
+/// جاية من السيرفر (بما فيها تبديل الدور من المنصة) بتغلب عليه فورًا.
 Stream<String> watchWebRole(String uid) {
   final svc = AdminViewModeService.instance;
-  final users = FirebaseFirestore.instance.collection('users').doc(uid).snapshots();
   late StreamController<String> ctrl;
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? userSub;
-  String last = '';
   void emit() {
     if (ctrl.isClosed) return;
-    final v = svc.isActive ? svc.role : last;
+    final v = svc.isActive ? svc.role : RoleService.instance.role.value;
     if (v.isEmpty) return; // مفيش دور معروف لسه: منعرضش دور غلط
     ctrl.add(v);
   }
 
   ctrl = StreamController<String>(
     onListen: () {
-      RoleCache.instance.read(uid).then((cached) {
-        if (cached == null || cached.isEmpty || last.isNotEmpty) return;
-        last = cached;
-        emit();
-      });
-      userSub = users.listen(
-        (d) {
-          if (!d.exists) {
-            emit(); // مستند مش موجود: منلمسش الدور المعروف
-            return;
-          }
-          final r = _webRoleOf(d.data() ?? const <String, dynamic>{});
-          last = r;
-          RoleCache.instance.write(uid, r);
-          emit();
-        },
-        onError: (Object _) {
-          // فشل قراءة (صلاحيات/شبكة): منمسحش الدور المعروف ومنعرضش «مستفهم» غلط.
-          emit();
-        },
-        cancelOnError: false,
-      );
+      RoleService.instance.role.addListener(emit);
       svc.addListener(emit);
+      RoleService.instance.attach(uid);
+      emit();
     },
     onCancel: () {
-      userSub?.cancel();
+      RoleService.instance.role.removeListener(emit);
       svc.removeListener(emit);
     },
   );
   return ctrl.stream;
 }
 
-String _webRoleOf(Map<String, dynamic> m) {
-  // role هو المرجع (التحويل بين الوضعين يكتبه)، وللحسابات القديمة بلا role نقرأ mode/accountType
-  final r = (m['role'] ?? '').toString();
-  if (r == 'mufhem' || r == 'mustafhem' || r == 'admin') return r;
-  if (m['mode'] == 'mofahhem' || m['accountType'] == 'mofahhem') return 'mufhem';
-  return 'mustafhem';
+/// قراءة الدور من السيرفر الآن (عند الدخول، فتح الشاشة، والرجوع من الخلفية).
+Future<String?> refreshWebRole(String uid) async {
+  await RoleService.instance.attach(uid, force: true);
+  return RoleService.instance.refresh();
 }
 
-/// تحويل الحساب بين مُفهم ومُستفهم: عبر السيرفر ليُحدَّث role وmode وaccountType معًا (متزامنة).
-/// الدور الجديد بيتحفظ محليًا فورًا كمان، عشان التطبيق يفتح عليه حتى لو قراءة
-/// مستند المستخدم اتأخرت أو فشلت في المرة الجاية.
+/// تحويل الحساب بين مُفهم ومُستفهم: الكتابة على السيرفر أولًا (نفس دالة الويب)،
+/// والكاش المحلي بيتحدّث بعد نجاح الكتابة للعرض السريع بس.
 Future<void> setWebRole(String uid, String role) async {
-  await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('switchAccountMode').call<Map<String, dynamic>>({'role': role});
-  await RoleCache.instance.write(uid, role);
+  await RoleService.instance.attach(uid);
+  await RoleService.instance.writeRole(role);
 }
 
 /// اختيار تاريخ ووقت.

@@ -11,6 +11,7 @@ import 'hub_tabs.dart';
 import 'groups_tab.dart';
 import '../theme/app_theme.dart';
 import '../hub/app_drawer.dart';
+import '../hub/hub_common.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -19,7 +20,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
   int _refreshNonce = 0;
   final _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -27,9 +28,30 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _syncRole();
     _checkAccountLock();
     _checkDeviceLock();
     SessionRecorder.uploadPending(); // استكمال رفع تسجيلات لم تكتمل (انقطاع نت/إغلاق التطبيق)
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// الرتبة مصدرها السيرفر: بنقراها عند الدخول وكل مرة التطبيق يرجع من الخلفية،
+  /// عشان أي تبديل من المنصة يظهر هنا فورًا.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncRole();
+  }
+
+  Future<void> _syncRole() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    await refreshWebRole(uid);
   }
 
   /// حساب عليه طلب حذف: السيرفر بيرفض كل الدوال، فنعرض شاشة القفل وزر إلغاء الطلب بس.
