@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../services/api_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -40,14 +41,8 @@ class _MyWorksScreenState extends State<MyWorksScreen> {
 
   String _statusLabel(String s) => _statusLabels[s] ?? (s.isEmpty ? 'قيد المراجعة' : s);
 
-  /// سبب الرفض: بنقرا نفس الحقول اللي بيستخدمها سيرفر/لوحة المنصة.
-  String _reason(Map<String, dynamic> d) {
-    for (final k in const ['rejectionReason', 'rejectReason', 'reviewNote', 'rejection_note']) {
-      final v = (d[k] ?? '').toString().trim();
-      if (v.isNotEmpty) return v;
-    }
-    return '';
-  }
+  /// سبب الرفض — الحقل المتفق عليه مع الويب: rejectionReason.
+  String _reason(Map<String, dynamic> d) => (d['rejectionReason'] ?? '').toString().trim();
 
   String _date(dynamic v) {
     final dt = parseDate(v);
@@ -71,8 +66,33 @@ class _MyWorksScreenState extends State<MyWorksScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    final doc = _db.collection('portfolio').doc(id);
     try {
-      await _db.collection('portfolio').doc(id).delete();
+      // نمسح ملفات R2 الأول (deletePortfolioMedia) وبعدها المستند،
+      // وإلا الملفات تفضل معلّقة في التخزين من غير أي مرجع.
+      final snap = await doc.get();
+      final d = snap.data() ?? const <String, dynamic>{};
+      final keys = <String>[
+        (d['mediaKey'] ?? '').toString().trim(),
+        (d['thumbKey'] ?? '').toString().trim(),
+      ].where((k) => k.isNotEmpty).toSet().toList();
+      final urls = keys.isEmpty
+          ? <String>[
+              (d['mediaUrl'] ?? '').toString().trim(),
+              (d['thumbnailUrl'] ?? '').toString().trim(),
+            ].where((u) => u.isNotEmpty).toSet().toList()
+          : <String>[];
+      if (keys.isNotEmpty || urls.isNotEmpty) {
+        try {
+          await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('deletePortfolioMedia').call<Map<String, dynamic>>({
+            if (keys.isNotEmpty) 'keys': keys.take(10).toList(),
+            if (urls.isNotEmpty) 'urls': urls.take(10).toList(),
+          }).timeout(const Duration(seconds: 20));
+        } catch (_) {
+          // فشل تنضيف الميديا ميمنعش حذف العمل نفسه.
+        }
+      }
+      await doc.delete();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حذف العمل نهائيًا')));
     } catch (e) {
@@ -189,7 +209,19 @@ class _MyWorksScreenState extends State<MyWorksScreen> {
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Icon(Icons.report_gmailerrorred, size: 18, color: Color(0xFFC62828)),
               const SizedBox(width: 8),
-              Expanded(child: Text('سبب الرفض: $reason', style: const TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF8E1F1F), fontWeight: FontWeight.w700))),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('سبب الرفض: $reason', style: const TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF8E1F1F), fontWeight: FontWeight.w700)),
+                  if ((d['reviewedByName'] ?? '').toString().trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'راجعه: ${(d['reviewedByName'] ?? '').toString().trim()}${_date(d['reviewedAt']).isEmpty ? '' : ' — ${_date(d['reviewedAt'])}'}',
+                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF8E1F1F)),
+                      ),
+                    ),
+                ]),
+              ),
             ]),
           ),
         const SizedBox(height: 10),
