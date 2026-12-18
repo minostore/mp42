@@ -18,6 +18,33 @@ class NotificationRouter {
       if (r != null && r.isNotEmpty) return r;
     }
 
+    // أنواع الإشعارات المتفق عليها مع الويب (كل نوع له وجهته بالظبط).
+    // بتتحط قبل refId/courseId عشان النوع ياخد الأولوية على الربط العام.
+    final type0 = s('type').toLowerCase();
+    if (type0 == 'quiz_graded') {
+      // نتيجة اختبار: نحاول نفتح الاختبار نفسه (كورس أو مجموعة)، وإلا «كورساتي».
+      final cid = s('courseId');
+      final qid = s('quizId').isNotEmpty ? s('quizId') : (s('refType').toLowerCase() == 'quiz' ? s('refId') : '');
+      final gid = s('groupId');
+      if (cid.isNotEmpty && qid.isNotEmpty) return '/course/$cid/quiz/$qid';
+      if (gid.isNotEmpty && qid.isNotEmpty) return '/group/$gid/quiz/$qid';
+      if (cid.isNotEmpty) return '/course/$cid';
+      if (gid.isNotEmpty) return '/group/$gid';
+      return '/my-courses';
+    }
+    const exactTypes = <String, String>{
+      'course_published': '/my-courses',
+      'course_unpublished': '/my-courses',
+      'certificate_issued': '/certificates',
+      // المجموعة اتحذفت: صفحتها مش هتلاقي حاجة، فبنفتح قايمة المجموعات.
+      'group_deleted': '/groups',
+      'deletion_request_decision': '/delete-account',
+      'position_changed': '/account',
+      'admin_review_request': '/admin-control',
+    };
+    final exact = exactTypes[type0];
+    if (exact != null) return exact;
+
     // ربط مباشر بالكائن: refType + refId (زي ما بييجي في الـpush وفي مستند الإشعار)
     final refId = s('refId');
     final refType = s('refType').toLowerCase();

@@ -81,6 +81,13 @@ class _NotificationsTabState extends State<NotificationsTab> with SingleTickerPr
     if (type.startsWith('session_')) return Icons.videocam_outlined;
     if (type.startsWith('group_')) return Icons.groups_outlined;
     if (type.startsWith('portfolio_') || type.startsWith('work_')) return Icons.video_library_outlined;
+    if (type == 'course_published' || type == 'course_unpublished') return Icons.school_outlined;
+    if (type == 'certificate_issued') return Icons.workspace_premium_outlined;
+    if (type == 'quiz_graded') return Icons.quiz_outlined;
+    if (type == 'group_deleted') return Icons.groups_outlined;
+    if (type == 'deletion_request_decision') return Icons.person_off_outlined;
+    if (type == 'position_changed') return Icons.badge_outlined;
+    if (type == 'admin_review_request') return Icons.fact_check_outlined;
     if (type.startsWith('course_')) return Icons.school_outlined;
     if (type.startsWith('wallet_')) return Icons.account_balance_wallet_outlined;
     if (type.startsWith('refund_') || type == 'purchase_completed') return Icons.currency_exchange;
