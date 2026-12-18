@@ -49,6 +49,8 @@ class SessionTelemetryService {
   DateTime? _startedAt;
   bool _ended = false;
   bool _flushing = false;
+  /// نداءات السيرفر اترفضت (عضوية/سجل مقفول): منكمل محليًا من غير محاولات متكررة.
+  bool _uploadBlocked = false;
 
   // حالة الوسائط
   bool _mic = false;
@@ -143,14 +145,17 @@ class SessionTelemetryService {
     _heartbeats.add(payload);
     // النبضة بتتمم كمان على الأحداث المعلّقة.
     await _flushEvents();
-    if (!uploadEnabled || _sessionLogId == null) return;
+    if (!uploadEnabled || _uploadBlocked || _sessionLogId == null) return;
     try {
       await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('sessionHeartbeat')
           .call<Map<String, dynamic>>(payload)
           .timeout(const Duration(seconds: 12));
+    } on FirebaseFunctionsException catch (e) {
+      // عضوية غير مؤكدة أو سجل مقفول: منكمل بهدوء (السجل بيتحفظ محليًا).
+      if (_isFatal(e)) _uploadBlocked = true;
     } catch (_) {
-      // فشل النبضة مش مشكلة: السجل الكامل بيتحفظ محليًا وبيتبعت في batch.
+      // فشل شبكة: عادي، النبضة الجاية هتحاول تاني.
     }
   }
 
@@ -198,12 +203,18 @@ class SessionTelemetryService {
 
   // ============================ أحداث Agora ============================
 
-  void userJoined(int uid) => _addEvent('join', source: 'sdk', data: {'uid': uid, 'name': 'user_joined'});
+  /// انضمام مشارك: [uid] هو معرّف المستخدم على المنصة (Firebase) لو معروف،
+  /// و[agoraUid] هو الرقم الداخلي لـAgora (للتتبع بس).
+  void userJoined(int agoraUid, {String? uid}) => _addEvent(
+        'join',
+        source: 'sdk',
+        data: {'uid': (uid ?? '').isNotEmpty ? uid : agoraUid, 'agoraUid': agoraUid, 'name': 'user_joined'},
+      );
 
-  void userLeft(int uid, {String? reason}) => _addEvent(
+  void userLeft(int agoraUid, {String? uid, String? reason}) => _addEvent(
         'leave',
         source: 'sdk',
-        data: {'uid': uid, 'leaveReason': _leaveReason(reason)},
+        data: {'uid': (uid ?? '').isNotEmpty ? uid : agoraUid, 'agoraUid': agoraUid, 'leaveReason': _leaveReason(reason)},
       );
 
   void connectionStateChanged(String state, String reason) {
@@ -249,7 +260,7 @@ class SessionTelemetryService {
     await _flushEvents();
     final endReason = reason.name;
     final by = endedBy ?? 'unknown';
-    if (uploadEnabled && _sessionLogId != null) {
+    if (uploadEnabled && !_uploadBlocked && _sessionLogId != null) {
       try {
         await FirebaseFunctions.instanceFor(region: 'us-central1')
             .httpsCallable('sessionLogEnd')
@@ -261,8 +272,14 @@ class SessionTelemetryService {
         }).timeout(const Duration(seconds: 12));
         _reset();
         return;
+      } on FirebaseFunctionsException catch (e) {
+        // السجل مقفول/مكرر أو مفيش عضوية: مفيش داعي نعيد الإرسال.
+        if (_isFatal(e) || _isClosed(e)) {
+          _reset();
+          return;
+        }
       } catch (_) {
-        // فشل الإنهاء: بنحفظ الجلسة كاملة في الطابور وتتبعت batch بعدين.
+        // فشل شبكة: بنحفظ الجلسة كاملة في الطابور وتتبعت batch بعدين.
       }
     }
     await _enqueue(_sessionRecord(endReason: endReason, endedBy: by));
@@ -297,14 +314,19 @@ class SessionTelemetryService {
     if (_pendingEvents.isEmpty) return;
     final batch = List<Map<String, dynamic>>.from(_pendingEvents.take(_maxEventsPerBatch));
     _pendingEvents.removeRange(0, batch.length);
-    if (!uploadEnabled || _sessionLogId == null) return;
+    if (!uploadEnabled || _uploadBlocked || _sessionLogId == null) return;
     try {
       await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('sessionEvent')
           .call<Map<String, dynamic>>({'sessionLogId': _sessionLogId, 'events': batch})
           .timeout(const Duration(seconds: 12));
+    } on FirebaseFunctionsException catch (e) {
+      if (_isFatal(e)) {
+        _uploadBlocked = true; // مفيش عضوية/السجل مقفول: منكمل محليًا من غير محاولات.
+      } else {
+        _pendingEvents.insertAll(0, batch);
+      }
     } catch (_) {
-      // منرجعهم أول القايمة عشان يتحاولوا تاني مع النبضة الجاية.
       _pendingEvents.insertAll(0, batch);
     }
   }
@@ -323,8 +345,11 @@ class SessionTelemetryService {
       }).timeout(const Duration(seconds: 12));
       final id = (res.data['sessionLogId'] ?? '').toString();
       return id.isEmpty ? null : id;
-    } catch (_) {
+    } on FirebaseFunctionsException catch (e) {
+      if (_isFatal(e)) _uploadBlocked = true;
       return null; // السيرفر بيفتح السجل بنفسه؛ هنكمل ونبعت batch في الآخر.
+    } catch (_) {
+      return null;
     }
   }
 
@@ -368,6 +393,19 @@ class SessionTelemetryService {
       if (uid != null) ids.add(uid.toString());
     }
     return ids.map((id) => <String, dynamic>{'uid': id}).toList();
+  }
+
+  /// أخطاء مش هتتحل بإعادة المحاولة (عضوية/صلاحية).
+  bool _isFatal(FirebaseFunctionsException e) {
+    final code = e.code.toLowerCase();
+    final msg = (e.message ?? '').toLowerCase();
+    return code.contains('permission') || msg.contains('permission-denied') || msg.contains('unauthenticated');
+  }
+
+  /// السجل اتقفل أو الجلسة اتسجلت قبل كده.
+  bool _isClosed(FirebaseFunctionsException e) {
+    final msg = (e.message ?? '').toLowerCase();
+    return msg.contains('already_closed') || msg.contains('duplicate') || msg.contains('skipped');
   }
 
   String _normalizeRole(String r) {
@@ -430,6 +468,9 @@ class SessionTelemetryService {
             .httpsCallable('sessionLogBatch')
             .call<Map<String, dynamic>>({'sessions': batch})
             .timeout(const Duration(seconds: 25));
+      } on FirebaseFunctionsException catch (e) {
+        // already_closed / skipped / duplicate: الجلسة محسوبة خلاص — تتشال من الطابور.
+        if (!_isClosed(e)) return 0; // غير كده نسيبه للمرة الجاية.
       } catch (_) {
         return 0; // نسيبه في الطابور للمرة الجاية.
       }

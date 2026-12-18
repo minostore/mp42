@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:file_picker/file_picker.dart';
 import '../services/media_upload.dart';
 import 'package:flutter/material.dart';
@@ -105,6 +106,9 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
   }
   final Set<int> _remoteUsers = <int>{};
   bool _joined = false;
+  // معرّف كل مشارك على المنصة (Firebase) مقابل رقمه في Agora — لسجل الجلسات.
+  final Map<int, String> _peerUid = <int, String>{};
+  final Set<int> _joinLoggedWithUid = <int>{};
   bool _muted = true; // مقفول افتراضيًا
   bool _cameraOff = true; // مقفولة افتراضيًا
 
@@ -399,7 +403,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
     }, onError: (_) {});
   }
 
-  void _sendHello() { _send({'t': 'n', 'n': widget.displayName, 'mod': widget.moderator ? 1 : 0}); if (!widget.moderator) { _sendState(); if (_handUp) _send({'t': 'h', 'v': 1}); } }
+  void _sendHello() { _send({'t': 'n', 'n': widget.displayName, 'mod': widget.moderator ? 1 : 0, 'u': FirebaseAuth.instance.currentUser?.uid ?? ''}); if (!widget.moderator) { _sendState(); if (_handUp) _send({'t': 'h', 'v': 1}); } }
 
   Future<void> _initialize() async {
     try {
@@ -431,7 +435,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
             groupId: widget.groupId,
             requestId: widget.requestId,
             role: widget.moderator ? 'mufhem' : 'mustafhem',
-            userId: widget.uid.toString(),
+            userId: FirebaseAuth.instance.currentUser?.uid ?? '',
             micOn: !_muted,
             cameraOn: !_cameraOff,
             screenSharing: _sharingScreen,
@@ -443,7 +447,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           _startDeviceRecording();
         },
         onUserJoined: (connection, remoteUid, elapsed) {
-          SessionTelemetryService.instance.userJoined(remoteUid);
+          SessionTelemetryService.instance.userJoined(remoteUid, uid: _peerUid[remoteUid]);
           if (mounted) setState(() => _remoteUsers.add(remoteUid));
           _sendHello(); // يعرّف المنضم الجديد باسمي
           // المدرّس يعيد إرسال حالة السبورة/الملف للمنضم الجديد
@@ -454,7 +458,9 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           }
         },
         onUserOffline: (connection, remoteUid, reason) {
-          SessionTelemetryService.instance.userLeft(remoteUid, reason: reason.name);
+          SessionTelemetryService.instance.userLeft(remoteUid, uid: _peerUid[remoteUid], reason: reason.name);
+          _peerUid.remove(remoteUid);
+          _joinLoggedWithUid.remove(remoteUid);
           if (mounted) setState(() { _remoteUsers.remove(remoteUid); _names.remove(remoteUid); });
         },
         onRtcStats: (connection, stats) {
@@ -704,7 +710,17 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
     try {
       final m = jsonDecode(utf8.decode(data)) as Map<String, dynamic>;
       switch (m['t']) {
-        case 'n': // اسم مشارك (+ هل هو مدير الاجتماع)
+        case 'n': // اسم مشارك (+ هل هو مدير الاجتماع + معرّفه على المنصة)
+          final peerUid = (m['u'] ?? '').toString();
+          if (peerUid.isNotEmpty) {
+            _peerUid[fromUid] = peerUid;
+            // لو كنا سجلنا دخوله قبل ما نعرف معرّفه، نسجل دخول بالمعرّف الصح
+            // عشان السيرفر يربطه بعضوية الجلسة بدل ما يتحسب «غير موثّق».
+            if (!_joinLoggedWithUid.contains(fromUid) && _remoteUsers.contains(fromUid)) {
+              _joinLoggedWithUid.add(fromUid);
+              SessionTelemetryService.instance.userJoined(fromUid, uid: peerUid);
+            }
+          }
           if (!mounted) return;
           setState(() {
             _names[fromUid] = (m['n'] ?? '').toString();
