@@ -1,4 +1,5 @@
 import 'screens/verify_phone_screen.dart';
+import 'screens/my_works_screen.dart';
 import 'screens/certificates_screen.dart';
 import 'screens/delete_account_screen.dart';
 import 'screens/account_locked_screen.dart';
@@ -122,6 +123,9 @@ GoRouter buildRouter() {
       GoRoute(path: '/device-locked', builder: (context, state) => const DeviceLockedScreen()),
       GoRoute(path: '/portfolio', builder: (context, state) => const PortfolioScreen()),
       GoRoute(path: '/portfolio/new', builder: (context, state) => const AddWorkScreen()),
+      // «أعمالي» و«تعديل» لازم يتعرّفوا قبل /portfolio/:id عشان المسار الصح يتطابق.
+      GoRoute(path: '/portfolio/mine', builder: (context, state) => const MyWorksScreen()),
+      GoRoute(path: '/portfolio/:id/edit', builder: (context, state) => AddWorkScreen(editId: state.pathParameters['id']!)),
       GoRoute(path: '/portfolio/:id', builder: (context, state) => PortfolioDetailScreen(workId: state.pathParameters['id']!)),
       GoRoute(path: '/groups', builder: (context, state) => const GroupsTab()),
       GoRoute(path: '/account', builder: (context, state) => Scaffold(appBar: AppBar(title: const Text('حسابي')), body: const AccountTab())),
