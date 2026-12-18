@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../theme/app_theme.dart';
 import '../services/api_functions.dart';
 import '../services/error_center.dart';
+import '../widgets/group_plan_usage.dart';
 import 'group_manage.dart';
 
 /// داخل المجموعة: الفيديوهات، ملفات PDF، الاختبارات، الجلسات المباشرة والمسجلة. كل شيء يُفتح داخل التطبيق.
@@ -48,6 +49,12 @@ class GroupDetailScreen extends StatelessWidget {
                         icon: const Icon(Icons.videocam, color: AppColors.accent),
                         label: const Text('إنشاء جلسة', style: TextStyle(color: AppColors.accent, fontWeight: FontWeight.w800)),
                       ),
+                    if (role.can('manageSessions'))
+                      IconButton(
+                        tooltip: 'رصيد الجلسات المباشرة',
+                        icon: const Icon(Icons.timer_outlined),
+                        onPressed: () => context.push('/group/$groupId/live-credit'),
+                      ),
                   ],
                   bottom: TabBar(
                     isScrollable: true,
@@ -62,6 +69,18 @@ class GroupDetailScreen extends StatelessWidget {
                 ),
                 body: Column(
                   children: [
+                    if (role.isOwner)
+                      Card(
+                        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                        child: ListTile(
+                          leading: const Icon(Icons.workspace_premium_outlined, color: AppColors.accent),
+                          title: const Text('اشتراك المجموعة', style: TextStyle(fontWeight: FontWeight.w800)),
+                          subtitle: const Text('الشريحة والسعة والدفع بالتحويل أو من المحفظة'),
+                          trailing: const Icon(Icons.chevron_left),
+                          onTap: () => context.push('/group/$groupId/subscription'),
+                        ),
+                      ),
+                    if (role.isOwner) GroupPlanUsageBars(groupId: groupId),
                     _LiveBanner(groupId: groupId, service: service),
                     Expanded(
                       child: TabBarView(

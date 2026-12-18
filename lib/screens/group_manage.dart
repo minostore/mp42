@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../services/api_functions.dart';
+import '../services/course_groups_service.dart';
 import '../services/r2_upload.dart';
 import '../theme/app_theme.dart';
 import '../widgets/user_avatar.dart';
@@ -128,6 +129,7 @@ Future<void> pickAndUploadGroupContent(BuildContext context, {required String gr
     await _fn.httpsCallable('registerGroupContent').call<Map<String, dynamic>>({
       'groupId': groupId, 'kind': kind, 'title': titleC.text.trim(), 'r2Key': key, 'size': size, 'contentType': contentType,
     });
+    bumpGroupUsage();
     if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
     _snack(context, 'تم الرفع بنجاح');
   } catch (e) {
@@ -390,6 +392,7 @@ class GroupStudentsTab extends StatelessWidget {
     if (ok != true || !context.mounted) return;
     try {
       await _fn.httpsCallable('removeGroupMember').call<Map<String, dynamic>>({'groupId': groupId, 'uid': memberUid});
+      bumpGroupUsage();
     } catch (e) {
       _snack(context, _msg(e));
     }
@@ -600,6 +603,7 @@ class _JoinLinkSheetState extends State<_JoinLinkSheet> {
   Future<void> _respond(Map<String, dynamic> r, bool accept) async {
     try {
       await _fn.httpsCallable('respondJoinRequest').call<Map<String, dynamic>>({'groupId': widget.groupId, 'uid': r['uid'], 'accept': accept});
+      if (accept) bumpGroupUsage();
       setState(() => _reqs.removeWhere((x) => x['uid'] == r['uid']));
       _snack(context, accept ? 'تم قبول الطالب' : 'تم رفض الطلب');
     } catch (e) {

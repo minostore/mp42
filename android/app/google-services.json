@@ -7,9 +7,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:60922959373:android:b28cad44b8b2dded0fa744",
+        "mobilesdk_app_id": "1:60922959373:android:6986bb783def9a860fa744",
         "android_client_info": {
-          "package_name": "com.Fahmani"
+          "package_name": "com.fahemt"
         }
       },
       "oauth_client": [

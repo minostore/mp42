@@ -15,6 +15,8 @@
     <!-- مشاركة الشاشة في الميتنج (Android 10+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- تنزيل تحديث التطبيق في الخلفية (خدمة أمامية نوع dataSync) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:label="فهمت"
@@ -28,6 +30,8 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
@@ -49,7 +53,17 @@
                 <data android:scheme="fahmny" />
             </intent-filter>
 
-            <!-- Verified web links for course lessons 2+ -->
+            <!-- Verified web links: https://www.fahemt.online/requests/<id> و /meeting/<id>
+                 تفتح التطبيق مباشرة (تتحقق عبر /.well-known/assetlinks.json). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.fahemt.online" android:pathPrefix="/requests/" />
+                <data android:scheme="https" android:host="www.fahemt.online" android:pathPrefix="/meeting/" />
+                <data android:scheme="https" android:host="fahemt.online" android:pathPrefix="/requests/" />
+                <data android:scheme="https" android:host="fahemt.online" android:pathPrefix="/meeting/" />
+            </intent-filter>
 
         </activity>
 
@@ -60,9 +74,26 @@
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@mipmap/ic_launcher" />
 
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_file_paths" />
+        </provider>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- تنزيل تحديث التطبيق في الخلفية: يكمل بعد إغلاق التطبيق -->
+        <service
+            android:name=".UpdateDownloadService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- تسجيل شاشة الجلسة (MediaProjection) -->
         <service

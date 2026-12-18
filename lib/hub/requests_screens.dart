@@ -7,13 +7,46 @@ import 'package:go_router/go_router.dart';
 
 import '../data/categories_tree.dart';
 import '../services/gender_rules.dart';
+import '../services/offer_rules.dart';
+import '../services/offers_service.dart';
+import '../services/pricing_service.dart';
+import '../widgets/session_choice_fields.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
+import '../widgets/rating_prompt_card.dart';
 import '../widgets/identity_gate.dart';
+import '../widgets/istifham_pay_sheet.dart';
 import 'hub_common.dart';
 
 CollectionReference<Map<String, dynamic>> get _istifhams => FirebaseFirestore.instance.collection('istifhams');
+
+const Map<String, String> _offerStatusLabels = {
+  'pending': 'بانتظار القبول',
+  'accepted': 'مقبول',
+  'rejected': 'مرفوض',
+  'declined': 'مرفوض',
+  'expired': 'منتهي',
+};
+
+/// شارة حالة العرض (تظهر لصاحب الاستفهام وفي «عروضي»).
+Widget _offerBadge(String s) {
+  final label = _offerStatusLabels[s] ?? (s.isEmpty ? 'غير محدد' : s);
+  Color bg = const Color(0xFFFFF4E5);
+  Color fg = const Color(0xFFB26A00);
+  if (s == 'accepted') {
+    bg = const Color(0xFFDCFCE7);
+    fg = const Color(0xFF15803D);
+  } else if (s == 'rejected' || s == 'declined' || s == 'expired') {
+    bg = const Color(0xFFFEE2E2);
+    fg = const Color(0xFFB91C1C);
+  }
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+    child: Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 11.5)),
+  );
+}
 
 // ======================= تصفح الاستفهامات =======================
 class BrowseRequestsScreen extends StatefulWidget {
@@ -208,9 +241,15 @@ class RequestDetailScreen extends StatelessWidget {
             builder: (context, roleSnap) {
               final isMufhem = roleSnap.data == 'mufhem';
               return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                stream: _istifhams.doc(requestId).collection('offers').orderBy('createdAt', descending: true).snapshots(),
+                // الترتيب على createdAt بيتم هنا بعد تحويل القيمة لتاريخ فعلي، لأن القيم
+                // القديمة محفوظة محليًا بدون منطقة زمنية والقيم الجديدة UTC بـZ.
+                stream: _istifhams.doc(requestId).collection('offers').snapshots(),
                 builder: (context, offersSnap) {
-                  final offers = offersSnap.data?.docs ?? [];
+                  final offers = [...?offersSnap.data?.docs]..sort((a, b) {
+                    final da = parseDate(a.data()['createdAt']) ?? DateTime.fromMillisecondsSinceEpoch(0);
+                    final db = parseDate(b.data()['createdAt']) ?? DateTime.fromMillisecondsSinceEpoch(0);
+                    return db.compareTo(da);
+                  });
                   QueryDocumentSnapshot<Map<String, dynamic>>? mine;
                   for (final o in offers) {
                     if (o.data()['mufhemId'] == uid) mine = o;
@@ -249,7 +288,10 @@ class RequestDetailScreen extends StatelessWidget {
                             ]);
                           }
                           return ElevatedButton.icon(
-                            onPressed: () => context.push('/requests/$requestId/offer'),
+                            onPressed: () async {
+                              if (!await ensureIdentityVerified(context, what: 'تقدّم عرض تفهيم')) return;
+                              if (context.mounted) context.push('/requests/$requestId/offer');
+                            },
                             icon: const Icon(Icons.bolt),
                             label: Text(mine == null ? 'قدّم عرضك الآن' : 'تعديل عرضي'),
                           );
@@ -303,13 +345,21 @@ class RequestDetailScreen extends StatelessWidget {
                           label: const Text('دخول المحاضرة'),
                         ),
                       ),
-                    // صاحب الاستفهام: العروض المقدمة
-                    if (isOwner && status == 'active') ...[
+                    // صاحب الاستفهام: تقييم الجلسة بعد انتهائها (اختياري، بنود 45-48)
+                    if (isOwner && status == 'completed')
+                      RatingPromptCard(
+                        kind: 'session',
+                        istifhamId: requestId,
+                        mufhemId: (r['mufhemId'] ?? '').toString(),
+                        mufhemName: (r['mufhemName'] ?? '').toString(),
+                      ),
+                    // صاحب الاستفهام: العروض المقدمة (بتفضل ظاهرة بعد القبول والدفع والاكتمال)
+                    if (isOwner && const ['active', 'accepted', 'paid', 'completed'].contains(status)) ...[
                       const SizedBox(height: 18),
                       Text('العروض المقدمة (${offers.length})', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
                       const SizedBox(height: 8),
                       if (offers.isEmpty) const EmptyHint(icon: Icons.hourglass_empty, text: 'لم يصلك أي عرض بعد'),
-                      for (final o in offers) _offerCard(context, o.id, o.data()),
+                      for (final o in offers) _offerCard(context, o.id, o.data(), requestStatus: status, request: r),
                     ],
                   ]);
                 },
@@ -335,31 +385,40 @@ class RequestDetailScreen extends StatelessWidget {
         ]),
       );
 
+  String _n(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
+
+  /// دفع عرض الاستفهام: ورقة فيها رصيد المحفظة أو بوابة الدفع بنفس قائمة
+  /// طرق الدفع المستخدمة في الكورسات واشتراك المجموعات. كل المبالغ من السيرفر.
   Future<void> _payOffer(BuildContext context, String offerId, Map<String, dynamic> o) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('تأكيد الدفع'),
-        content: const Text('سيتم خصم سعر الاستفهام من محفظتك (80% للمفهم و20% للمنصة). هل تريد المتابعة؟'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('ادفع الآن')),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    try {
-      await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('payIstifham').call<Map<String, dynamic>>({'requestId': requestId, 'offerId': offerId});
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الدفع وتأكيد الجلسة')));
-    } on FirebaseFunctionsException catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'تعذر الدفع'), action: SnackBarAction(label: 'شحن المحفظة', onPressed: () => openWebPage(context, '/wallet', inApp: false))));
-      }
+    final ok = await showIstifhamPaySheet(context, requestId: requestId, offerId: offerId, offer: o);
+    if (!context.mounted) return;
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال الدفع. الحالة بتتأكد من السيرفر.')));
     }
   }
 
-  Widget _offerCard(BuildContext context, String offerId, Map<String, dynamic> o) {
+  /// هل نوع الجلسة أو مدتها في العرض مختلف عن طلب المستفهم؟
+  /// السيرفر بيطلب موافقة صريحة (`approvedSession`) قبل الدفع في الحالة دي.
+  bool _sessionDiffers(Map<String, dynamic>? req, Map<String, dynamic> o) {
+    if (req == null) return false;
+    final rt = (req['sessionType'] ?? '').toString();
+    final ot = (o['sessionType'] ?? '').toString();
+    if (rt.isNotEmpty && ot.isNotEmpty && rt != ot) return true;
+    final rd = int.tryParse('${req['sessionDuration'] ?? ''}');
+    final od = int.tryParse('${o['sessionDuration'] ?? ''}');
+    return rd != null && od != null && rd != od;
+  }
+
+  Widget _offerCard(BuildContext context, String offerId, Map<String, dynamic> o, {required String requestStatus, Map<String, dynamic>? request}) {
     final avatar = (o['mufhemAvatar'] ?? '').toString();
+    final offerStatus = (o['status'] ?? '').toString();
+    // قبول العرض من المستفهم هو نفسه الدفع، زي المنصة بالحرف: `payIstifham` بتحوّل
+    // حالة العرض لـaccepted وحالة الاستفهام لـpaid في نفس المعاملة، فمفيش خطوة
+    // قبول منفصلة قبل الدفع. الزر بيظهر على أي عرض لسه pending والاستفهام مفتوح.
+    final canAccept = requestStatus == 'active' && (offerStatus == 'pending' || offerStatus.isEmpty);
+    // حالة قديمة (استفهام accepted وعرض accepted من غير دفع) — الدفع لسه متاح.
+    final canPay = requestStatus == 'accepted' && offerStatus == 'accepted';
+    final needsApproval = canAccept && _sessionDiffers(request, o);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -368,16 +427,30 @@ class RequestDetailScreen extends StatelessWidget {
             (o['mufhemId'] ?? '').toString().isEmpty ? UserAvatar(photoUrl: avatar) : UserAvatar.fromUid(o['mufhemId'].toString()),
             const SizedBox(width: 10),
             Expanded(child: InkWell(onTap: () => context.push('/mufhems/${o['mufhemId']}'), child: Text((o['mufhemName'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)))),
+            _offerBadge(offerStatus),
           ]),
           const SizedBox(height: 8),
           Text((o['details'] ?? '').toString(), style: const TextStyle(height: 1.6)),
           const SizedBox(height: 6),
           Text('موعد الجاهزية: ${prettyDateTime(o['readyAt'])}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
-          const SizedBox(height: 10),
-          ElevatedButton(
-            onPressed: () => _payOffer(context, offerId, o),
-            child: Text('قبول العرض والدفع من المحفظة${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${o['amount']} ج.م)' : ''}'),
-          ),
+          if (needsApproval)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('نوع الجلسة أو مدتها في هذا العرض مختلف عن طلبك — هيتم تأكيده منك قبل الدفع.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFFB45309), height: 1.5)),
+            ),
+          if (canAccept || canPay) ...[
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              onPressed: () => _payOffer(context, offerId, o),
+              icon: const Icon(Icons.check_circle_outline, size: 18),
+              label: Text(
+                canAccept
+                    ? 'قبول وبدء${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${_n(o['amount'] as num)} ج.م + رسوم)' : ''}'
+                    : 'دفع العرض${(o['amount'] is num && (o['amount'] as num) > 0) ? ' (${_n(o['amount'] as num)} ج.م + رسوم)' : ''}',
+              ),
+            ),
+          ],
         ]),
       ),
     );
@@ -387,22 +460,90 @@ class RequestDetailScreen extends StatelessWidget {
 // ======================= تقديم عرض =======================
 class MakeOfferScreen extends StatefulWidget {
   final String requestId;
-  const MakeOfferScreen({super.key, required this.requestId});
+  /// جدول أسعار جاهز للقطات/الاختبارات بدون شبكة.
+  final SessionPricing? previewPricing;
+  /// مستند الاستفهام جاهز للقطات/الاختبارات بدل الاشتراك على Firestore.
+  final Map<String, dynamic>? previewRequest;
+  const MakeOfferScreen({super.key, required this.requestId, this.previewPricing, this.previewRequest});
   @override
   State<MakeOfferScreen> createState() => _MakeOfferScreenState();
 }
 
 class _MakeOfferScreenState extends State<MakeOfferScreen> {
   final _details = TextEditingController();
+  final _price = TextEditingController();
   DateTime? _readyAt;
   bool _saving = false;
   String? _existingId;
   bool _loaded = false;
+  /// جدول الأسعار من السيرفر: النوع والمدة والأرضية.
+  SessionPricing? _pricing;
+  bool _pricingLoading = true;
+  String _type = '';
+  int? _duration;
+
+  static String _money(num v) => moneyText(v);
 
   @override
   void initState() {
     super.initState();
     _loadExisting();
+    final preview = widget.previewPricing;
+    if (preview != null) {
+      _pricing = preview;
+      _pricingLoading = false;
+    } else {
+      _loadPricing();
+    }
+  }
+
+  Future<void> _loadPricing() async {
+    try {
+      final p = await PricingService.instance.sessionPricing();
+      if (!mounted) return;
+      setState(() {
+        _pricing = p;
+        _pricingLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _pricingLoading = false);
+    }
+  }
+
+  /// النوع والمدة الفعليين: اختيار المفهم، وإلا ما في الطلب، وإلا أول اختيار متاح.
+  String _effectiveType(Map<String, dynamic> req) {
+    if (_type.isNotEmpty) return _type;
+    final t = (req['sessionType'] ?? '').toString();
+    if (t.isNotEmpty) return t;
+    return _pricing?.types.isNotEmpty == true ? _pricing!.types.first.id : '';
+  }
+
+  int? _effectiveDuration(Map<String, dynamic> req) {
+    if (_duration != null) return _duration;
+    final raw = req['sessionDuration'];
+    if (raw is num) return raw.toInt();
+    final parsed = int.tryParse('$raw');
+    if (parsed != null) return parsed;
+    return _pricing?.durations.isNotEmpty == true ? _pricing!.durations.first.minutes : null;
+  }
+
+  /// أقل سعر مسموح لهذا العرض كما يرجّعه السيرفر مع الطلب.
+  /// ده أعلى من أرضية الجدول لما يكون سعر الطلب نفسه أعلى، فمينفعش يتحسب هنا.
+  int? _serverMinOffer(Map<String, dynamic> req) {
+    for (final key in const ['minOffer', 'minAllowed', 'sessionMinOffer', 'offerMin']) {
+      final v = req[key];
+      if (v is num) return v.toInt();
+      final parsed = int.tryParse('$v');
+      if (parsed != null) return parsed;
+    }
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _details.dispose();
+    _price.dispose();
+    super.dispose();
   }
 
   Future<void> _loadExisting() async {
@@ -413,50 +554,94 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
         _existingId = q.docs.first.id;
         _details.text = (q.docs.first.data()['details'] ?? '').toString();
         _readyAt = parseDate(q.docs.first.data()['readyAt']);
+        final a = q.docs.first.data()['amount'];
+        if (a is num) _price.text = _money(a);
       }
     }
+    // زي المنصة: خانة السعر بتبدأ بسعر الاستفهام نفسه، فالمفهم بيعمل «قبول» لسعر
+    // المستفهم من غير ما يكتب رقم، ويقدر يعدّله لو حب. مفيش أي رقم بيتحسب هنا:
+    // السعر اللي في المستند هو سعر السيرفر، والسيرفر هو اللي بيتحقق منه عند الإرسال.
+    if (_price.text.trim().isEmpty) {
+      try {
+        final snap = await _istifhams.doc(widget.requestId).get();
+        final raw = snap.data()?['amount'] ?? snap.data()?['originalAmount'];
+        final budget = raw is num ? raw.toDouble() : double.tryParse('${raw ?? ''}');
+        if (budget != null && budget > 0) _price.text = _money(budget);
+      } catch (_) {}
+    }
     if (mounted) setState(() => _loaded = true);
+  }
+
+  void _snack(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
   }
 
   Future<void> _submit() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
+    if (!await ensureIdentityVerified(context, what: 'تقدّم عرض تفهيم')) return;
+    if (!mounted) return;
     if (_readyAt == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('حدّد موعد جاهزيتك للجلسة')));
+      _snack('حدّد موعد جاهزيتك للجلسة');
+      return;
+    }
+    final price = double.tryParse(_price.text.trim().replaceAll(',', '.'));
+    if (price == null || price <= 0) {
+      _snack('اكتب سعر عرضك');
+      return;
+    }
+    final pricing = _pricing;
+    if (pricing == null) {
+      _snack('جدول الأسعار لم يتحمل بعد. جرّب تاني.');
       return;
     }
     setState(() => _saving = true);
     try {
       final reqSnap = await _istifhams.doc(widget.requestId).get();
-      final reason = await GenderRules.offerBlockReason(
-        mufhemUid: user.uid,
-        mustafhemUid: (reqSnap.data()?['mustafhemId'] ?? '').toString(),
-      );
-      if (reason != null) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(reason)));
+      final req = reqSnap.data() ?? const <String, dynamic>{};
+      // بنقرا الميزانية من مستند الاستفهام وقت الإرسال كمان، لو اتغيرت بعد ما الشاشة اتفتحت.
+      final sessionType = _effectiveType(req);
+      final sessionDuration = _effectiveDuration(req);
+      if (sessionType.isEmpty || sessionDuration == null) {
+        _snack(pricing.chooseBoth);
+        if (mounted) setState(() => _saving = false);
         return;
       }
-      final col = _istifhams.doc(widget.requestId).collection('offers');
-      final base = {'readyAt': webDateTime(_readyAt!), 'details': _details.text.trim()};
-      if (_existingId != null) {
-        await col.doc(_existingId).update(base);
-      } else {
-        await col.add({
-          'mufhemId': user.uid,
-          'mufhemName': user.displayName ?? 'مفهم',
-          'mufhemAvatar': '',
-          'amount': (reqSnap.data()?['amount'] is num) ? reqSnap.data()!['amount'] : 50,
-          ...base,
-          'status': 'pending',
-          'createdAt': DateTime.now().toIso8601String(),
-        });
+      final reason = await GenderRules.offerBlockReason(
+        mufhemUid: user.uid,
+        mustafhemUid: (req['mustafhemId'] ?? '').toString(),
+      );
+      if (reason != null) {
+        _snack(reason);
+        return;
       }
+      // الكتابة كلها على السيرفر: هو اللي بيحدد الحالة والعدّاد والتاريخ،
+      // والاسم والصورة بياخدهم من حساب المفهم. مفيش كتابة مباشرة على Firestore.
+      final res = await OffersService.instance.submit(
+        requestId: widget.requestId,
+        amount: price,
+        sessionType: sessionType,
+        sessionDuration: sessionDuration,
+        readyAt: webDateTime(_readyAt!),
+        details: _details.text.trim(),
+      );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إرسال عرضك بنجاح')));
-      context.pop();
+      _snack(res.updated ? 'تم تحديث عرضك بنجاح' : 'تم إرسال عرضك بنجاح');
+      // بعد ما المفهم يقدّم عرضه (يقبل الاستفهام) نفتح صفحة الاستفهام نفسها، مش صفحة عامة
+      context.replace('/requests/${widget.requestId}');
     } catch (e) {
       if (mounted && await showIdentityRequiredIfNeeded(context, e, deniedCounts: true)) return;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل إرسال العرض: $e')));
+      // رسالة السيرفر زي ما هي لو رجع خطأ (مثلاً رفض سعر أقل من ميزانية المستفهم).
+      final blocked = GenderRules.serverBlockMessage(e);
+      String msg;
+      if (blocked != null) {
+        msg = blocked;
+      } else if (e is FirebaseFunctionsException && (e.message ?? '').trim().isNotEmpty) {
+        msg = e.message!.trim();
+      } else {
+        msg = 'فشل إرسال العرض: $e';
+      }
+      _snack(msg);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -466,15 +651,30 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('تقديم عرض تفهيم')),
-      body: !_loaded
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(padding: const EdgeInsets.all(16), children: [
-              StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                stream: _istifhams.doc(widget.requestId).snapshots(),
-                builder: (_, s) {
-                  final r = s.data?.data();
-                  if (r == null) return const SizedBox.shrink();
-                  return Card(
+      body: widget.previewRequest != null
+          ? _offerBody(widget.previewRequest!)
+          : (!_loaded
+              ? const Center(child: CircularProgressIndicator())
+              : StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  stream: _istifhams.doc(widget.requestId).snapshots(),
+                  builder: (context, s) {
+                    final r = s.data?.data();
+                    if (r == null) return const Center(child: CircularProgressIndicator());
+                    return _offerBody(r);
+                  },
+                )),
+    );
+  }
+
+  Widget _offerBody(Map<String, dynamic> r) {
+    // ميزانية المستفهم: القيمة المحفوظة في الاستفهام (قيمة السيرفر) مش قيمة محسوبة في التطبيق.
+                final rawBudget = r['amount'] ?? r['originalAmount'];
+                final budget = rawBudget is num ? rawBudget.toDouble() : null;
+                final pricing = _pricing;
+                final reqDuration = _effectiveDuration(r);
+                final minOffer = _serverMinOffer(r);
+                return ListView(padding: const EdgeInsets.all(16), children: [
+                  Card(
                     color: AppColors.primaryDark,
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -484,34 +684,77 @@ class _MakeOfferScreenState extends State<MakeOfferScreen> {
                         Text((r['title'] ?? '').toString(), style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
                       ]),
                     ),
-                  );
-                },
-              ),
-              const SizedBox(height: 16),
-              const Text('موعد جاهزيتك للجلسة', style: TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final d = await pickDateTime(context);
-                  if (d != null) setState(() => _readyAt = d);
-                },
-                icon: const Icon(Icons.event),
-                label: Text(_readyAt == null ? 'اختر التاريخ والوقت' : prettyDateTime(_readyAt!.toIso8601String())),
-              ),
-              const SizedBox(height: 16),
-              const Text('خطة الشرح الخاصة بك', style: TextStyle(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              TextField(controller: _details, maxLines: 6, decoration: const InputDecoration(hintText: 'اشرح كيف ستساعد المستفهم...')),
-              const SizedBox(height: 20),
-              ElevatedButton(onPressed: _saving ? null : _submit, child: Text(_saving ? 'جارٍ الإرسال...' : (_existingId == null ? 'إرسال العرض' : 'حفظ التعديل'))),
-            ]),
-    );
+                  ),
+                  const SizedBox(height: 16),
+                  if (_pricingLoading)
+                    const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+                  else if (pricing == null)
+                    const Text('تعذر تحميل جدول أسعار الجلسات. ارجع وجرّب تاني.', style: TextStyle(color: Colors.red, fontSize: 12.5))
+                  else
+                    SessionChoiceFields(
+                      pricing: pricing,
+                      typeId: _effectiveType(r),
+                      duration: reqDuration,
+                      floorLineKey: 'offerFloorLine',
+                      maxDuration: reqDuration,
+                      showHints: false,
+                      showFloorLine: false,
+                      onTypeChanged: (id) => setState(() => _type = id),
+                      onDurationChanged: (m) => setState(() => _duration = m),
+                    ),
+                  const SizedBox(height: 16),
+                  const Text('موعد جاهزيتك للجلسة', style: TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final d = await pickDateTime(context);
+                      if (d != null) setState(() => _readyAt = d);
+                    },
+                    icon: const Icon(Icons.event),
+                    label: Text(_readyAt == null ? 'اختر التاريخ والوقت' : prettyDateTime(_readyAt!.toIso8601String())),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(children: [
+                    const Text('سعر عرضك', style: TextStyle(fontWeight: FontWeight.w800)),
+                    const Spacer(),
+                    Flexible(
+                      child: Text(
+                        budget == null ? 'ميزانية المستفهم: غير محددة' : 'ميزانية المستفهم: ${_money(budget)} ج.م',
+                        textAlign: TextAlign.left,
+                        style: const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _price,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'السعر (ج.م)',
+                      helperText: minOffer == null
+                          ? 'أقل سعر مسموح بيظهر هنا من السيرفر'
+                          : pricing!.lineWithPrice('offerFloorLine', minOffer),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('خطة الشرح الخاصة بك', style: TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  TextField(controller: _details, maxLines: 6, maxLength: 1000, decoration: const InputDecoration(hintText: 'اشرح كيف ستساعد المستفهم...')),
+                  const SizedBox(height: 20),
+                  ElevatedButton(onPressed: _saving ? null : _submit, child: Text(_saving ? 'جارٍ الإرسال...' : (_existingId == null ? 'إرسال العرض' : 'حفظ التعديل'))),
+                ]);
   }
 }
 
 // ======================= طرح استفهام جديد =======================
+/// اسم دالة إنشاء الاستفهام على السيرفر. الاسم ده هو اللي بيرد 401 بدون توكن
+/// (createIstihfamRequest بحرف h قبل f بيرد 404).
+const String kCreateRequestFn = 'createIstifhamRequest';
+
 class CreateRequestScreen extends StatefulWidget {
-  const CreateRequestScreen({super.key});
+  const CreateRequestScreen({super.key, this.previewPricing});
+  /// جدول أسعار جاهز للعرض في اللقطات/الاختبارات بدون شبكة.
+  final SessionPricing? previewPricing;
   @override
   State<CreateRequestScreen> createState() => _CreateRequestScreenState();
 }
@@ -523,12 +766,89 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
   CategoryChoice _choice = const CategoryChoice();
   DateTime? _when;
   bool _saving = false;
-  final _price = TextEditingController(text: '50');
+  final _price = TextEditingController();
+
+  /// جدول الأسعار من السيرفر: النوع والمدة والأرضية كلها من هنا، مفيش رقم محلي.
+  SessionPricing? _pricing;
+  bool _pricingLoading = true;
+  String? _pricingError;
+  String _sessionType = '';
+  int? _sessionDuration;
+
+  @override
+  void initState() {
+    super.initState();
+    final preview = widget.previewPricing;
+    if (preview != null) {
+      _pricing = preview;
+      _pricingLoading = false;
+      _sessionType = preview.types.isNotEmpty ? preview.types.first.id : '';
+      _sessionDuration = preview.durations.isNotEmpty ? preview.durations.first.minutes : null;
+      _syncFloorPrice();
+    } else {
+      _loadPricing();
+    }
+  }
+
+  Future<void> _loadPricing() async {
+    try {
+      final p = await PricingService.instance.sessionPricing();
+      if (!mounted) return;
+      setState(() {
+        _pricing = p;
+        _pricingLoading = false;
+        _pricingError = null;
+      });
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pricingLoading = false;
+        _pricingError = e.message ?? 'تعذر تحميل جدول أسعار الجلسات';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _pricingLoading = false;
+        _pricingError = 'تعذر تحميل جدول أسعار الجلسات';
+      });
+    }
+  }
+
+  /// أقل سعر مسموح للاختيار الحالي — رقم من السيرفر فقط.
+  int? get _floor {
+    final p = _pricing;
+    final d = _sessionDuration;
+    if (p == null || _sessionType.isEmpty || d == null) return null;
+    return p.floorFor(_sessionType, d);
+  }
+
+  /// لو السعر الحالي أقل من الأرضية الجديدة نرفعه لأقل سعر مسموح.
+  void _syncFloorPrice() {
+    final floor = _floor;
+    if (floor == null) return;
+    final current = double.tryParse(_price.text.trim().replaceAll(',', '.'));
+    if (current == null || current < floor) _price.text = '$floor';
+  }
 
   Future<void> _submit() async {
+    final pricing = _pricing;
+    if (pricing == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_pricingError ?? 'جدول الأسعار لم يتحمل بعد')));
+      return;
+    }
+    final floor = _floor;
+    if (_sessionType.isEmpty || _sessionDuration == null || floor == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pricing.chooseBoth)));
+      return;
+    }
     final price = double.tryParse(_price.text.trim().replaceAll(',', '.'));
-    if (price == null || price < 50) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('السعر لا يقل عن 50 جنيه')));
+    if (price == null || price <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('السعر غير صحيح')));
+      return;
+    }
+    if (price < floor) {
+      // رسالة السيرفر الجاهزة، بالرقم اللي جاي من جدول الأسعار
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pricing.lineWithPrice('belowFloor', floor))));
       return;
     }
     final user = FirebaseAuth.instance.currentUser;
@@ -538,12 +858,27 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
       return;
     }
     setState(() => _saving = true);
-    try {
-      await _istifhams.add({
+    // الطلب بيتكتب على السيرفر بس. مفيش كتابة مباشرة على Firestore: لو الدالة رفضت
+    // أو مش موجودة، الطلب ما يتعملش والرسالة بتظهر للمستخدم.
+    final payload = <String, dynamic>{
+        // نوع الجلسة ومدتها وأرضيتها من جدول السيرفر — الاختيار ما يتغيرش بعد الإرسال.
+        'sessionType': _sessionType,
+        'sessionDuration': _sessionDuration,
+        'sessionFloor': floor,
+        'sessionPricing': {
+          'type': _sessionType,
+          'duration': _sessionDuration,
+          'floor': floor,
+          'price': price,
+          'version': pricing.version,
+          'appliedAt': DateTime.now().toIso8601String(),
+        },
         'title': _title.text.trim(),
         'description': _desc.text.trim(),
         'goal': _goal.text.trim(),
         ..._choice.toFields(),
+        // السيرفر بيقرا القسم المخصص باسم categoryOther (والويب بيكتبه كده).
+        if (_choice.custom.trim().isNotEmpty) 'categoryOther': _choice.custom.trim(),
         'meetingTime': webDateTime(_when!),
         'originalAmount': price,
         'amount': price,
@@ -552,10 +887,23 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         'mustafhemId': user.uid,
         'mustafhemName': user.displayName ?? 'مستخدم',
         'createdAt': DateTime.now().toIso8601String(),
-      });
+    };
+    try {
+      final res = await HttpsCallable(kCreateRequestFn).call<Map<String, dynamic>>(payload);
+      final data = Map<String, dynamic>.from(res.data);
+      final requestId = (data['requestId'] ?? '').toString().trim();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الإرسال! سيتم مراجعة طلبك ونشره خلال دقائق')));
-      context.pop();
+      // السيرفر بيرجّع رقم الطلب؛ بنفتحه على طول بدل أي قراءة إضافية.
+      if (requestId.isNotEmpty) {
+        context.pushReplacement('/requests/$requestId');
+      } else {
+        context.pop();
+      }
+    } on FirebaseFunctionsException catch (e) {
+      // رسالة السيرفر زي ما هي (رفض أرضية أو تحقق)، ومفيش أي كتابة محلية بديلة.
+      final msg = (e.message ?? '').trim();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg.isEmpty ? 'فشل إرسال الطلب. جرب تاني.' : msg)));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل إرسال الطلب: $e')));
     } finally {
@@ -574,7 +922,42 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
         const SizedBox(height: 12),
         TextField(controller: _goal, maxLines: 3, decoration: const InputDecoration(labelText: 'الهدف المرجو تحقيقه')),
         const SizedBox(height: 12),
-        TextField(controller: _price, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر الذي ستدفعه (ج.م) — لا يقل عن 50', helperText: '80% للمفهم و20% للمنصة')),
+        if (_pricingLoading)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
+        else if (_pricing == null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(children: [
+              Expanded(child: Text(_pricingError ?? 'تعذر تحميل جدول الأسعار', style: const TextStyle(color: Colors.red, fontSize: 12.5))),
+              TextButton(onPressed: _loadPricing, child: const Text('إعادة المحاولة')),
+            ]),
+          )
+        else ...[
+          SessionChoiceFields(
+            pricing: _pricing!,
+            typeId: _sessionType,
+            duration: _sessionDuration,
+            onTypeChanged: (id) => setState(() {
+              _sessionType = id;
+              _syncFloorPrice();
+            }),
+            onDurationChanged: (m) => setState(() {
+              _sessionDuration = m;
+              _syncFloorPrice();
+            }),
+          ),
+        ],
+        const SizedBox(height: 12),
+        TextField(
+          controller: _price,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'السعر الذي ستدفعه (${_pricing?.currencyInTable ?? 'ج.م'})',
+            helperText: _floor == null
+                ? 'اختر نوع الجلسة ومدتها أولا'
+                : 'تُضاف رسوم المنصة فوق هذا السعر عند الدفع',
+          ),
+        ),
         const SizedBox(height: 12),
         CategoryPicker(value: _choice, onChanged: (c) => setState(() => _choice = c)),
         const Text('الموعد المقترح للمحاضرة', style: TextStyle(fontWeight: FontWeight.w800)),
@@ -595,58 +978,105 @@ class _CreateRequestScreenState extends State<CreateRequestScreen> {
 }
 
 // ======================= عروضي (للمفهم) =======================
-class MyOffersScreen extends StatelessWidget {
+class MyOffersScreen extends StatefulWidget {
   const MyOffersScreen({super.key});
 
-  Future<List<(String, Map<String, dynamic>, Map<String, dynamic>)>> _load(String uid) async {
-    // نفس طريقة الويب: لا توجد قاعدة collectionGroup، فنمر على الاستفهامات الظاهرة.
-    final reqs = await _istifhams.where('status', whereIn: ['active', 'accepted', 'paid', 'completed']).limit(150).get();
-    final results = await Future.wait(reqs.docs.map((r) async {
-      final o = await r.reference.collection('offers').where('mufhemId', isEqualTo: uid).limit(1).get();
-      if (o.docs.isEmpty) return null;
-      return (r.id, r.data(), {...o.docs.first.data(), 'id': o.docs.first.id});
-    }));
-    final list = results.whereType<(String, Map<String, dynamic>, Map<String, dynamic>)>().toList()
-      ..sort((a, b) => (parseDate(b.$3['createdAt']) ?? DateTime(2000)).compareTo(parseDate(a.$3['createdAt']) ?? DateTime(2000)));
-    return list;
+  @override
+  State<MyOffersScreen> createState() => _MyOffersScreenState();
+}
+
+class _MyOffersScreenState extends State<MyOffersScreen> {
+  List<MyOffer> _offers = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await OffersService.instance.listMine();
+      if (!mounted) return;
+      setState(() {
+        _offers = list;
+        _loading = false;
+      });
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message ?? 'تعذر تحميل عروضك';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'تعذر تحميل عروضك';
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
     return Scaffold(
       appBar: AppBar(title: const Text('عروضي')),
-      body: uid == null
-          ? const EmptyHint(icon: Icons.lock_outline, text: 'سجّل الدخول أولًا')
-          : FutureBuilder(
-              future: _load(uid),
-              builder: (context, snap) {
-                if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: 'تعذر تحميل عروضك\n${snap.error}');
-                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-                final items = snap.data!;
-                if (items.isEmpty) return const EmptyHint(icon: Icons.bolt, text: 'لم تقدّم أي عروض بعد.\nتصفّح الاستفهامات وقدّم عرضك الأول');
-                return ListView.separated(
-                  padding: const EdgeInsets.all(14),
-                  itemCount: items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (_, i) {
-                    final (id, r, o) = items[i];
-                    return Card(
-                      child: ListTile(
-                        onTap: () => context.push('/requests/$id'),
-                        title: Text((r['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w800)),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text('${o['details'] ?? ''}\nموعدك: ${prettyDateTime(o['readyAt'])}', maxLines: 3, overflow: TextOverflow.ellipsis),
-                        ),
-                        trailing: StatusChip((r['status'] ?? '').toString()),
-                        isThreeLine: true,
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFB91C1C))),
+                    const SizedBox(height: 8),
+                    OutlinedButton(onPressed: _load, child: const Text('إعادة المحاولة')),
+                  ]),
+                )
+              : _offers.isEmpty
+                  ? const EmptyHint(icon: Icons.bolt, text: 'لم تقدّم أي عروض بعد.\nتصفّح الاستفهامات وقدّم عرضك الأول')
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.all(14),
+                        itemCount: _offers.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, i) {
+                          final o = _offers[i];
+                          return Card(
+                            child: InkWell(
+                              onTap: () => context.push('/requests/${o.requestId}'),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Row(children: [
+                                    Expanded(child: Text(o.requestTitle.isEmpty ? 'استفهام' : o.requestTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5))),
+                                    _offerBadge(o.status),
+                                  ]),
+                                  const SizedBox(height: 6),
+                                  Text('سعر عرضك: ${moneyText(o.amount)} ج.م', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  const SizedBox(height: 4),
+                                  Text('موعد جاهزيتك: ${prettyDateTime(o.readyAt)}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                                  if (o.details.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(o.details, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                                  ],
+                                  const SizedBox(height: 8),
+                                  Row(children: [
+                                    const Text('حالة الاستفهام: ', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                                    StatusChip(o.requestStatus),
+                                  ]),
+                                ]),
+                              ),
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                );
-              },
-            ),
+                    ),
     );
   }
 }

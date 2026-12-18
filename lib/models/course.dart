@@ -9,6 +9,7 @@ class Course {
   final String thumbnailUrl;
   final double price;
   final double rating;
+  final int ratingCount;
   final int studentsCount;
   final int lessonsCount;
   final String durationLabel;
@@ -25,6 +26,7 @@ class Course {
     required this.thumbnailUrl,
     required this.price,
     required this.rating,
+    this.ratingCount = 0,
     required this.studentsCount,
     required this.lessonsCount,
     required this.durationLabel,
@@ -68,6 +70,7 @@ class Course {
 
       price: _toDouble(map['price']),
       rating: _toDouble(map['rating']),
+      ratingCount: _toInt(map['ratingCount']),
 
       // الموقع يستخدم totalEnrollments
       studentsCount:

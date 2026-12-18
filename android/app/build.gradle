@@ -29,13 +29,21 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace "com.Fahmani"
+    namespace "com.fahemt"
     compileSdk 35
 
     defaultConfig {
-        applicationId "com.Fahmani"
+        applicationId "com.fahemt"
         minSdk 26
         targetSdk 35
+
+        // المعماريات المضمّنة في الحزمة. تتحدد من متغير بيئة APP_ABI_FILTER وقت البناء:
+        // الـAPK المباشر بيتبني بـ arm64-v8a فقط (توفير ~150 ميجا)، والـAAB اللي بيروح
+        // Google Play بيتبني بدون المتغير ده فيفضل فيه كل المعماريات (Play بيقسّمها بنفسه).
+        def abiFilter = System.getenv('APP_ABI_FILTER')
+        if (abiFilter != null && !abiFilter.trim().isEmpty()) {
+            abiFilter.split(',').each { f -> ndk { abiFilters f.trim() } }
+        }
         // يأخذ الرقم من --build-number / --build-name (أو من pubspec.yaml)
         versionCode flutter.versionCode
         versionName flutter.versionName
@@ -49,6 +57,13 @@ android {
                 storeFile file(keystoreProperties["storeFile"])
                 storePassword keystoreProperties["storePassword"]
             }
+            // توقيع بثلاث مخططات معًا بنفس المفتاح الثابت:
+            // v1 (JAR) لأن أدوات الفحص مثل MT Manager تقرأ v1 فقط وتقول «فشل التحقيق»،
+            // v2/v3 لأن أندرويد 7+ يعتمد عليهما. التفعيل الصريح مطلوب لأن AGP يعطّل v1 تلقائيًا
+            // عندما يكون minSdk >= 24، وكانت نسخنا تُوقَّع بـ v2 فقط.
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
         }
     }
 

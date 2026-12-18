@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../services/device_lock_service.dart';
+import '../services/admin_view_mode.dart';
+import '../services/api_functions.dart';
 
 import 'hub_tabs.dart';
 import 'groups_tab.dart';
@@ -25,8 +27,23 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    _checkAccountLock();
     _checkDeviceLock();
     SessionRecorder.uploadPending(); // استكمال رفع تسجيلات لم تكتمل (انقطاع نت/إغلاق التطبيق)
+  }
+
+  /// حساب عليه طلب حذف: السيرفر بيرفض كل الدوال، فنعرض شاشة القفل وزر إلغاء الطلب بس.
+  Future<void> _checkAccountLock() async {
+    if (FirebaseAuth.instance.currentUser == null) return;
+    try {
+      final r = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('getDeletionStatus')
+          .call<Map<String, dynamic>>({});
+      final st = (r.data['status'] ?? 'none').toString();
+      if ((st == 'pending' || st == 'blocked') && mounted) context.go('/account-locked');
+    } catch (_) {
+      // مشكلة شبكة أو الدالة مش متاحة: مش هنقفل المستخدم برّه التطبيق.
+    }
   }
 
   /// جلسة محفوظة على جهاز غير الجهاز المسجّل: شاشة طلب اعتماد الجهاز.
@@ -48,13 +65,31 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       key: _scaffoldKey,
       drawer: const AppDrawer(),
-      body: IndexedStack(
-        index: _index,
-        children: _tabs.map((tab) => KeyedSubtree(
-          key: ValueKey('$_refreshNonce-${tab.runtimeType}'),
-          child: tab,
-        )).toList(),
+      body: AnimatedBuilder(
+        animation: AdminViewModeService.instance,
+        builder: (context, _) {
+          final vm = AdminViewModeService.instance;
+          final tabs = IndexedStack(
+            index: _index,
+            children: _tabs.map((tab) => KeyedSubtree(
+              key: ValueKey('$_refreshNonce-${tab.runtimeType}'),
+              child: tab,
+            )).toList(),
+          );
+          if (!vm.isActive) return tabs;
+          return Column(children: [
+            _AdminViewBanner(mode: vm),
+            Expanded(child: tabs),
+          ]);
+        },
       ),
+      floatingActionButton: FloatingActionButton.small(
+        heroTag: 'support-fab',
+        tooltip: 'خدمة العملاء',
+        onPressed: () => context.push('/support-chat'),
+        child: const Icon(Icons.support_agent, size: 20),
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (index) {
@@ -74,6 +109,43 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'المفهمين'),
           NavigationDestination(icon: Icon(Icons.menu), selectedIcon: Icon(Icons.menu_open), label: 'المزيد'),
         ],
+      ),
+    );
+  }
+}
+
+/// شريط ثابت أعلى الشاشة في وضع رؤية حساب الإدارة: يوضح الوضع، وفيه طريق رجوع للوحة التحكم.
+class _AdminViewBanner extends StatelessWidget {
+  final AdminViewModeService mode;
+  const _AdminViewBanner({required this.mode});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.primaryDark,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 6, 8),
+          child: Row(children: [
+            const Icon(Icons.visibility_outlined, size: 18, color: AppColors.paper),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'وضع الرؤية: ${mode.label} — التصفح فقط بدون تنفيذ',
+                style: const TextStyle(color: AppColors.paper, fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: AppColors.paper, padding: const EdgeInsets.symmetric(horizontal: 10)),
+              onPressed: () async {
+                await AdminViewModeService.instance.clear();
+                if (context.mounted) context.go('/admin-control');
+              },
+              child: const Text('رجوع للوحة التحكم', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ]),
+        ),
       ),
     );
   }

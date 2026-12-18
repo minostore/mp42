@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../services/auth_service.dart';
 import '../services/firebase_bootstrap.dart';
+import '../services/active_istifham.dart';
 import '../services/firestore_service.dart';
 import '../theme/app_theme.dart';
 import '../services/error_center.dart';
@@ -109,7 +110,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      context.go('/home');
+      // بعد الدخول: الإشعار/الديب لينك المعلّق، وإلا الاستفهام الحالي، وإلا الرئيسية.
+      final next = await ActiveIstifham.routeAfterAuth();
+      if (!mounted) return;
+      context.go(next);
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
 

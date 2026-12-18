@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'package:app_links/app_links.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:go_router/go_router.dart';
+
+import 'notification_router.dart';
+import 'pending_route.dart';
 
 /// Handles links like https://YOURDOMAIN.com/course/123 (or the app's own
 /// custom scheme masar://course/123 as a fallback).
@@ -28,8 +32,22 @@ class DeepLinkService {
   }
 
   void _handle(Uri uri, GoRouter router) {
-    // دعم الروابط المخصصة: fahmny://course2-COURSE_ID
     final host = uri.host;
+
+    // استفهام: fahmny://meeting/<id> | https://DOMAIN/requests/<id> | https://DOMAIN/meeting/<id>
+    // لازم تفتح شاشة الاستفهام نفسها، مش الرئيسية.
+    final linkRoute = NotificationRouter.routeForLink(uri.toString());
+    if (linkRoute != null && (linkRoute.startsWith('/requests/') || linkRoute.startsWith('/meeting/'))) {
+      if (FirebaseAuth.instance.currentUser == null) {
+        // لسه مش مسجّل: نحفظ الوجهة ونروح لها بعد الدخول.
+        PendingRoute.set(linkRoute);
+      } else {
+        router.go(linkRoute);
+      }
+      return;
+    }
+
+    // دعم الروابط المخصصة: fahmny://course2-COURSE_ID
     // Stable app-owned links do not depend on a Vercel/website domain.
     // Examples: fahmny://course/COURSE_ID or fahmny://course2-COURSE_ID
     if (uri.scheme.toLowerCase() == 'fahmny' && host.toLowerCase() == 'course' && uri.pathSegments.isNotEmpty) {

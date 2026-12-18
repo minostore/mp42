@@ -1,4 +1,8 @@
-import 'screens/identity_verification_screen.dart';
+import 'screens/verify_phone_screen.dart';
+import 'screens/my_works_screen.dart';
+import 'screens/certificates_screen.dart';
+import 'screens/delete_account_screen.dart';
+import 'screens/account_locked_screen.dart';
 import 'screens/device_locked_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -13,8 +17,14 @@ import 'screens/lesson_player_screen.dart';
 import 'screens/admin_dashboard_screen.dart';
 import 'screens/change_password_screen.dart';
 import 'screens/account_security_screen.dart';
+import 'screens/identity_verification_screen.dart';
+import 'screens/support_chat_screen.dart';
+import 'screens/edit_owner_name_screen.dart';
+import 'screens/group_subscription_screen.dart';
+import 'screens/live_session_credit_screen.dart';
 import 'screens/meeting_screen.dart';
 import 'screens/notifications_tab.dart';
+import 'screens/admin_contact_screen.dart';
 import 'screens/admin_control_center_screen.dart';
 import 'screens/verify_email_screen.dart';
 import 'screens/group_detail_screen.dart';
@@ -22,6 +32,10 @@ import 'screens/group_pdf_screen.dart';
 import 'screens/group_video_screen.dart';
 import 'screens/group_quiz_screen.dart';
 import 'screens/group_manage.dart';
+import 'screens/course_quiz_screen.dart';
+import 'screens/downloads_screen.dart';
+import 'screens/offline_screen.dart';
+import 'screens/local_video_screen.dart';
 import 'screens/create_course_screen.dart';
 import 'screens/add_work_screen.dart';
 import 'screens/signup_screen.dart';
@@ -29,7 +43,10 @@ import 'screens/lecture_recordings_screen.dart';
 import 'screens/groups_tab.dart';
 import 'screens/account_tab.dart';
 import 'screens/favorites_tab.dart';
+import 'services/app_navigator.dart';
 import 'services/firebase_bootstrap.dart';
+import 'services/connectivity_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'hub/requests_screens.dart';
 import 'hub/mufhems_screens.dart';
 
@@ -37,8 +54,9 @@ GoRouter buildRouter() {
   final firebaseBootstrap = FirebaseBootstrap.instance;
 
   return GoRouter(
+    navigatorKey: appNavigatorKey,
     initialLocation: '/',
-    refreshListenable: firebaseBootstrap.ready,
+    refreshListenable: Listenable.merge([firebaseBootstrap.ready, ConnectivityService.instance.offline]),
     redirect: (context, state) {
       final firebaseReady = firebaseBootstrap.ready.value;
       User? currentUser;
@@ -53,6 +71,22 @@ GoRouter buildRouter() {
       }
       final loggedIn = currentUser != null;
       final loggingInRoutes = ['/login', '/signup', '/forgot-password', '/', '/verify-email'];
+
+      // آخر حساب مسجّل: يحتاجه وضع الأوفلاين لعرض تحميلاته بدون Firebase.
+      if (loggedIn) {
+        SharedPreferences.getInstance().then((p) => p.setString('last_uid', currentUser!.uid)).catchError((_) => false);
+      }
+
+      // بدون إنترنت إطلاقًا: التطبيق يفتح على المحتوى المُنزَّل فقط ولا يحاول
+      // فتح شاشات تحتاج الشبكة. وضع الأوفلاين يرجع تلقائيًا عند عودة الاتصال.
+      final isOffline = ConnectivityService.instance.offline.value;
+      if (isOffline && state.matchedLocation != '/offline' && !state.matchedLocation.startsWith('/downloads/play')) {
+        // انقطع الإنترنت (أثناء الاستخدام أو عند الفتح): نروح للتحميلات تلقائيًا.
+        // نستثني شاشات اللقاء المباشر حتى لا نطرد المستخدم من جلسة جارية.
+        final loc = state.matchedLocation;
+        final inLive = loc.contains('meeting') || loc.contains('room');
+        if (!inLive) return '/offline';
+      }
 
       if (!firebaseReady) {
         // Do not force protected screens while Firebase is still starting.
@@ -89,10 +123,33 @@ GoRouter buildRouter() {
       GoRoute(path: '/device-locked', builder: (context, state) => const DeviceLockedScreen()),
       GoRoute(path: '/portfolio', builder: (context, state) => const PortfolioScreen()),
       GoRoute(path: '/portfolio/new', builder: (context, state) => const AddWorkScreen()),
+      // «أعمالي» و«تعديل» لازم يتعرّفوا قبل /portfolio/:id عشان المسار الصح يتطابق.
+      GoRoute(path: '/portfolio/mine', builder: (context, state) => const MyWorksScreen()),
+      GoRoute(path: '/portfolio/:id/edit', builder: (context, state) => AddWorkScreen(editId: state.pathParameters['id']!)),
       GoRoute(path: '/portfolio/:id', builder: (context, state) => PortfolioDetailScreen(workId: state.pathParameters['id']!)),
       GoRoute(path: '/groups', builder: (context, state) => const GroupsTab()),
       GoRoute(path: '/account', builder: (context, state) => Scaffold(appBar: AppBar(title: const Text('حسابي')), body: const AccountTab())),
       GoRoute(path: '/favorites', builder: (context, state) => const FavoritesTab()),
+      GoRoute(path: '/certificates', builder: (context, state) => const CertificatesScreen()),
+      GoRoute(path: '/downloads', builder: (context, state) => const DownloadsScreen()),
+      GoRoute(path: '/offline', builder: (context, state) => const OfflineScreen()),
+      GoRoute(
+        path: '/downloads/play',
+        builder: (context, state) => LocalVideoScreen(
+          title: state.uri.queryParameters['title'] ?? 'فيديو',
+          filePath: state.uri.queryParameters['path'] ?? '',
+        ),
+      ),
+      GoRoute(path: '/course/:courseId/quiz/:qid', builder: (context, state) => CourseQuizScreen(courseId: state.pathParameters['courseId']!, quizId: state.pathParameters['qid']!)),
+      GoRoute(
+        path: '/course/:courseId/file/:fid',
+        builder: (context, state) => GroupPdfScreen(
+          courseId: state.pathParameters['courseId']!,
+          fileId: state.pathParameters['fid']!,
+          title: state.uri.queryParameters['title'] ?? 'ملف',
+          canDownload: state.uri.queryParameters['dl'] == '1',
+        ),
+      ),
       GoRoute(path: '/', builder: (context, state) => const SplashScreen()),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
       GoRoute(path: '/courses/new', builder: (context, state) => const CreateCourseScreen()),
@@ -110,6 +167,7 @@ GoRouter buildRouter() {
       GoRoute(path: '/notifications', builder: (context, state) => const NotificationsTab()),
       GoRoute(path: '/admin', builder: (context, state) => const AdminDashboardScreen()),
       GoRoute(path: '/admin-control', builder: (context, state) => const AdminControlCenterScreen()),
+      GoRoute(path: '/admin-contact', builder: (context, state) => const AdminContactScreen()),
       GoRoute(path: '/meeting/:requestId', builder: (context, state) => MeetingScreen(requestId: state.pathParameters['requestId']!)),
       // المجموعات: كل المحتوى والاجتماعات تُفتح داخل التطبيق
       GoRoute(path: '/group/:gid', builder: (context, state) => GroupDetailScreen(groupId: state.pathParameters['gid']!)),
@@ -121,9 +179,16 @@ GoRouter buildRouter() {
       GoRoute(path: '/admin/recordings', builder: (context, state) => const LectureRecordingsScreen()),
       GoRoute(path: '/group-video-session/:rid', builder: (context, state) => GroupVideoScreen(groupId: '', kind: 'session', itemId: state.pathParameters['rid']!, title: 'تسجيل جلسة استفهام')),
       GoRoute(path: '/admin/recordings/:rid', builder: (context, state) => AdminRecordingPlayerScreen(recordingId: state.pathParameters['rid']!, title: state.uri.queryParameters['title'] ?? 'تسجيل')),
-      GoRoute(path: '/identity', builder: (context, state) => const IdentityVerificationScreen()),
+      GoRoute(path: '/delete-account', builder: (context, state) => const DeleteAccountScreen()),
+      GoRoute(path: '/account-locked', builder: (context, state) => const AccountLockedScreen()),
       GoRoute(path: '/change-password', builder: (context, state) => const ChangePasswordScreen()),
+      GoRoute(path: '/verify-phone', builder: (context, state) => const VerifyPhoneScreen()),
       GoRoute(path: '/account-security', builder: (context, state) => const AccountSecurityScreen()),
+      GoRoute(path: '/identity-verification', builder: (context, state) => const IdentityVerificationScreen()),
+      GoRoute(path: '/group/:id/live-credit', builder: (context, state) => LiveSessionCreditScreen(groupId: state.pathParameters['id'] ?? '')),
+      GoRoute(path: '/group/:id/subscription', builder: (context, state) => GroupSubscriptionScreen(groupId: state.pathParameters['id'] ?? '')),
+      GoRoute(path: '/support-chat', builder: (context, state) => const SupportChatScreen()),
+      GoRoute(path: '/edit-owner-name', builder: (context, state) => EditOwnerNameScreen(currentName: (state.extra as String?) ?? '')),
       GoRoute(
         path: '/course/:courseId/lesson/:lessonId',
         builder: (context, state) => LessonPlayerScreen(

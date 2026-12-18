@@ -146,7 +146,18 @@ class GroupsService {
     final token = (d['token'] ?? '').toString().trim();
     final uidValue = d['uid'];
     final agoraUid = uidValue is num ? uidValue.toInt() : int.tryParse('$uidValue') ?? 0;
-    final moderator = d['moderator'] == true;
+    var moderator = d['moderator'] == true;
+    if (!moderator) {
+      // المحرر الذي منحه صاحب المجموعة صلاحية «إدارة الجلسات» يُعامل كمُشرف في الجلسة
+      try {
+        final me = FirebaseAuth.instance.currentUser?.uid;
+        if (me != null) {
+          final m = (await FirebaseFirestore.instance.collection('groups').doc(groupId).collection('members').doc(me).get()).data();
+          final perms = m?['permissions'];
+          if (m?['role'] == 'editor' && perms is Map && perms['manageSessions'] == true) moderator = true;
+        }
+      } catch (_) {}
+    }
     final record = true; // التسجيل إجباري
     if (appId.isEmpty || channel.isEmpty || token.isEmpty || agoraUid <= 0) {
       throw Exception('[worker-v1] بيانات Agora غير مكتملة من Worker (${AgoraTokenService.workerUrl}). appId=${appId.length} channel=${channel.length} token=${token.length} uid=$agoraUid keys=${d.keys.toList()}');

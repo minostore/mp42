@@ -12,21 +12,131 @@ import '../theme/app_theme.dart';
 import '../widgets/category_picker.dart';
 import '../widgets/user_avatar.dart';
 import '../services/api_functions.dart';
+import '../services/public_profiles_service.dart';
+import '../services/gender_rules.dart';
+import '../widgets/rating_inline.dart';
+import '../widgets/ratings_section.dart';
 import '../widgets/verified_badge.dart';
 import 'hub_common.dart';
 
 final _db = FirebaseFirestore.instance;
 
+/// رسالة تحميل بتقول المجموعة (Collection) والعملية والسبب بدل رسالة عامة.
+String _loadError(Object? e, {required String collection, required String operation}) {
+  final t = '${e ?? ''}';
+  final head = 'تعذر $operation من مجموعة $collection';
+  if (t.contains('permission-denied')) {
+    return '$head: لا توجد صلاحية قراءة (permission-denied).\n$t';
+  }
+  if (t.contains('failed-precondition') || t.contains('index')) {
+    return '$head: الاستعلام محتاج فهرس في Firestore (failed-precondition).\n$t';
+  }
+  if (t.contains('unavailable') || t.contains('network')) {
+    return '$head: تعذر الاتصال بالخدمة (unavailable).\n$t';
+  }
+  if (t.contains('unauthenticated')) {
+    return '$head: الجلسة منتهية، سجّل الدخول من جديد (unauthenticated).\n$t';
+  }
+  return '$head.\n$t';
+}
+
 // ======================= تصفح المفهمين =======================
 class MufhemsScreen extends StatefulWidget {
   final bool embedded;
-  const MufhemsScreen({super.key, this.embedded = false});
+
+  /// قائمة جاهزة للاختبارات واللقطات بدل الشبكة.
+  final List<Map<String, dynamic>>? previewProfiles;
+  const MufhemsScreen({super.key, this.embedded = false, this.previewProfiles});
   @override
   State<MufhemsScreen> createState() => _MufhemsScreenState();
 }
 
 class _MufhemsScreenState extends State<MufhemsScreen> {
   String _q = '';
+  List<Map<String, dynamic>> _profiles = const <Map<String, dynamic>>[];
+  bool _loading = true;
+  String? _error;
+  Viewer? _viewer;
+
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    // بند 50: المستفهم لا يرى المفهمين من الجنس الآخر (فلتر صامت)
+    GenderRules.viewer().then((v) {
+      if (mounted) setState(() => _viewer = v);
+    });
+  }
+
+  /// قائمة المفهمين من السيرفر (getPublicProfiles) — قراءة مجموعة users من العميل مرفوضة بالقواعد.
+  Future<void> _load() async {
+    if (mounted) setState(() { _loading = true; _error = null; });
+    try {
+      final list = widget.previewProfiles ?? await PublicProfilesService.instance.byRole('mufhem');
+      if (!mounted) return;
+      setState(() { _profiles = list; _loading = false; });
+    } on FirebaseFunctionsException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = (e.message ?? '').trim().isEmpty ? 'تعذر تحميل قائمة المفهمين (الرمز: ${e.code})' : e.message!.trim();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _loading = false; _error = 'تعذر تحميل قائمة المفهمين.\n$e'; });
+    }
+  }
+
+  Widget _list() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(_error!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12.5, color: Color(0xFFDC2626), height: 1.6)),
+            const SizedBox(height: 10),
+            OutlinedButton(onPressed: _load, child: const Text('إعادة المحاولة')),
+          ]),
+        ),
+      );
+    }
+    final shown = _profiles.where((m) {
+      // كل المفهمين يظهرون (اعتماد الصورة لا يخفي الحساب)؛ المحظورون فقط يُستثنون
+      if (m['status'] == 'banned' || m['isBanned'] == true) return false;
+      if (m['role'] == 'mustafhem') return false; // حوّل حسابه لمستفهم
+      if (_viewer?.hides((m['gender'] ?? '').toString()) ?? false) return false;
+      if (_q.isEmpty) return true;
+      return '${m['fullName'] ?? m['name']} ${m['specialization']}'.contains(_q);
+    }).toList();
+    if (shown.isEmpty) return const EmptyHint(icon: Icons.people_outline, text: 'لا يوجد مفهمون مطابقون');
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+        itemCount: shown.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (_, i) {
+          final m = shown[i];
+          final id = (m['id'] ?? '').toString();
+          final pic = (m['profilePictureUrl'] ?? '').toString();
+          return Card(
+            child: ListTile(
+              onTap: id.isEmpty ? null : () => context.push('/mufhems/$id'),
+              leading: UserAvatar(photoUrl: pic, gender: (m['gender'] ?? '').toString(), radius: 26),
+              title: Row(children: [
+                Flexible(child: Text((m['fullName'] ?? 'مفهم').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
+                if (isVerifiedUser(m)) const VerifiedBadge(size: 18),
+              ]),
+              subtitle: Text((m['specialization'] ?? '').toString()),
+              trailing: const Icon(Icons.chevron_left),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -41,43 +151,7 @@ class _MufhemsScreenState extends State<MufhemsScreen> {
           ),
         ),
         Expanded(
-          child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: _db.collection('users').where(Filter.or(Filter('role', isEqualTo: 'mufhem'), Filter('mode', isEqualTo: 'mofahhem'))).snapshots(),
-            builder: (context, snap) {
-              if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: friendlyError(snap.error));
-              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-              final docs = snap.data!.docs.where((d) {
-                final m = d.data();
-                // كل المفهمين يظهرون (اعتماد الصورة لا يخفي الحساب)؛ المحظورون فقط يُستثنون
-                if (m['status'] == 'banned' || m['isBanned'] == true) return false;
-                if (m['role'] == 'mustafhem') return false; // حوّل حسابه لمستفهم
-                if (_q.isEmpty) return true;
-                return '${m['fullName'] ?? m['name']} ${m['specialization']}'.contains(_q);
-              }).toList();
-              if (docs.isEmpty) return const EmptyHint(icon: Icons.people_outline, text: 'لا يوجد مفهمون مطابقون');
-              return ListView.separated(
-                padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
-                itemCount: docs.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (_, i) {
-                  final m = docs[i].data();
-                  final pic = (m['profilePictureUrl'] ?? '').toString();
-                  return Card(
-                    child: ListTile(
-                      onTap: () => context.push('/mufhems/${docs[i].id}'),
-                      leading: UserAvatar(photoUrl: pic, gender: (m['gender'] ?? '').toString(), radius: 26),
-                      title: Row(children: [
-                        Flexible(child: Text((m['fullName'] ?? 'مفهم').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
-                        if (isVerifiedUser(m)) const VerifiedBadge(size: 18),
-                      ]),
-                      subtitle: Text((m['specialization'] ?? '').toString()),
-                      trailing: const Icon(Icons.chevron_left),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
+          child: _list(),
         ),
       ]),
     );
@@ -93,12 +167,13 @@ class MufhemProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('ملف المفهم')),
-      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: _db.collection('users').doc(mufhemId).snapshots(),
+      body: FutureBuilder<List<Map<String, dynamic>>>(
+        future: PublicProfilesService.instance.byIds([mufhemId]),
         builder: (context, snap) {
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final m = snap.data!.data();
-          if (m == null) return const EmptyHint(icon: Icons.person_off, text: 'الحساب غير موجود');
+          if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+          final list = snap.data ?? const <Map<String, dynamic>>[];
+          if (list.isEmpty) return const EmptyHint(icon: Icons.person_off, text: 'الحساب غير موجود');
+          final m = list.first;
           final pic = (m['profilePictureUrl'] ?? '').toString();
           return ListView(padding: const EdgeInsets.all(16), children: [
             Center(child: UserAvatar(photoUrl: pic, gender: (m['gender'] ?? '').toString(), radius: 48)),
@@ -110,6 +185,8 @@ class MufhemProfileScreen extends StatelessWidget {
               ]),
             ),
             if ((m['specialization'] ?? '').toString().isNotEmpty) Center(child: Text(m['specialization'].toString(), style: const TextStyle(color: AppColors.muted))),
+            const SizedBox(height: 8),
+            _RatingSummary(rating: (m['rating'] is num) ? (m['rating'] as num).toDouble() : 0, count: (m['ratingCount'] is num) ? (m['ratingCount'] as num).toInt() : 0),
             if ((m['bio'] ?? '').toString().isNotEmpty) ...[
               const SizedBox(height: 14),
               Container(
@@ -132,6 +209,7 @@ class MufhemProfileScreen extends StatelessWidget {
                 },
               ),
             ),
+            RatingsSection(mufhemId: mufhemId),
           ]);
         },
       ),
@@ -149,6 +227,31 @@ class PortfolioScreen extends StatefulWidget {
 
 class _PortfolioScreenState extends State<PortfolioScreen> {
   CategoryChoice _cat = const CategoryChoice();
+  Viewer? _viewer;
+  Map<String, String> _genders = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadViewer();
+  }
+
+  Future<void> _loadViewer() async {
+    final v = await GenderRules.viewer();
+    Map<String, String> genders = const {};
+    if (v != null && v.isMustafhem && v.gender.isNotEmpty) {
+      try {
+        genders = await GenderRules.mufhemGenders();
+      } catch (_) {
+        genders = const {};
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _viewer = v;
+      _genders = genders;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -158,9 +261,9 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: _db.collection('portfolio').where('status', isEqualTo: 'approved').snapshots(),
         builder: (context, snap) {
-          if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: friendlyError(snap.error));
+          if (snap.hasError) return EmptyHint(icon: Icons.error_outline, text: _loadError(snap.error, collection: 'portfolio', operation: 'تحميل أعمال المفهمين'));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final all = snap.data!.docs.toList()
+          final all = snap.data!.docs.where((d) => !(_viewer?.hides(_genders[(d.data()['mufhemId'] ?? '').toString()] ?? '') ?? false)).toList()
             ..sort((a, b) => (parseDate(b['createdAt']) ?? DateTime(2000)).compareTo(parseDate(a['createdAt']) ?? DateTime(2000)));
           final shown = all.where((d) => _cat.matches(d.data())).toList();
           return Column(children: [
@@ -423,3 +526,31 @@ class _PublicWorksCoursesState extends State<_PublicWorksCourses> {
     );
   }
 }
+
+/// ملخص التقييم بالنجوم تحت اسم المفهم.
+class _RatingSummary extends StatelessWidget {
+  final double rating;
+  final int count;
+  const _RatingSummary({required this.rating, required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 1; i <= 5; i++)
+          Icon(
+            rating >= i - 0.25 ? Icons.star_rounded : (rating >= i - 0.75 ? Icons.star_half_rounded : Icons.star_border_rounded),
+            color: AppColors.gold,
+            size: 20,
+          ),
+        const SizedBox(width: 6),
+        Text(
+          count > 0 ? '${rating.toStringAsFixed(1)} ($count تقييم)' : kNoRatingText,
+          style: const TextStyle(color: AppColors.muted, fontSize: 12.5, fontWeight: FontWeight.w700),
+        ),
+      ],
+    );
+  }
+}
+

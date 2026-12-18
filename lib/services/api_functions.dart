@@ -5,6 +5,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
+import 'admin_view_mode.dart';
+
 /// بديل متوافق مع cloud_functions: بدل استدعاء Firebase Cloud Functions (تحتاج خطة Blaze)
 /// نستدعي مسار المنصة على Vercel: POST {API_BASE_URL}/api/fn/<name> مع Firebase ID token.
 /// لتغيير الدومين وقت البناء:  --dart-define=API_BASE_URL=https://your-domain.vercel.app
@@ -25,6 +27,26 @@ class FirebaseFunctionsException implements Exception {
   String toString() => message ?? code;
 }
 
+/// بوابة التحقق: السيرفر بيرفض الخدمات الخاصة بالحساب لما رقم الهاتف أو الهوية مش موثقين.
+/// بيرجّع 'phone' أو 'identity' أو null لو الخطأ مش من البوابة.
+/// الاعتماد الأول على details.code لو السيرفر رجّعه، وإلا على رسالة السيرفر العربية.
+String? verificationGateKind(FirebaseFunctionsException e) {
+  final d = e.details;
+  if (d is Map) {
+    final c = (d['code'] ?? d['reason'] ?? d['gate'] ?? '').toString().toLowerCase();
+    if (const {'phone-required', 'phone-not-verified', 'phone-verification-required', 'phone-unverified'}.contains(c)) return 'phone';
+    if (const {'identity-required', 'identity-pending', 'identity-rejected', 'verification-required'}.contains(c)) return 'identity';
+  }
+  if (e.code != 'failed-precondition' && e.code != 'permission-denied') return null;
+  final m = (e.message ?? '').trim();
+  if (m.isEmpty) return null;
+  final aboutPhone = m.contains('رقم') && !m.contains('هوية');
+  final aboutIdentity = m.contains('هوية') || m.contains('توثيق الهوية');
+  if (aboutPhone) return 'phone';
+  if (aboutIdentity) return 'identity';
+  return null;
+}
+
 class HttpsCallableResult<T> {
   final T data;
   HttpsCallableResult(this.data);
@@ -36,6 +58,9 @@ class HttpsCallable {
 
   /// يُضبط من ErrorCenter.install(): أي خطأ تقني (له سبب/حل) يظهر فورًا للمستخدم.
   static void Function(FirebaseFunctionsException e)? onTechnicalError;
+
+  /// يُضبط من VerificationGate.install(): أي خدمة اتوقفت بسبب توثيق ناقص توجّه المستخدم للتوثيق.
+  static void Function(FirebaseFunctionsException e)? onVerificationRequired;
 
   // الدومين النهائي المعتمد للمنصة؛ لا نستخدم رابط Preview حتى لو وُجد dart-define قديم.
   static String get baseUrl => 'https://www.fahemt.online';
@@ -73,9 +98,44 @@ class HttpsCallable {
         .timeout(const Duration(seconds: 60));
   }
 
+  /// جلسة الدخول بترجع من التخزين بعد فتح التطبيق بشوية، والنداءات اللي بتشتغل بدري
+  /// كانت بتطلع من غير توكن وترجع 401. بننتظر الجلسة لحد المدة دي قبل أي نداء.
+  static const Duration authWait = Duration(seconds: 4);
+
+  /// توكن المستخدم بعد انتظار الجلسة؛ null لو مفيش حساب مسجل دخول.
+  Future<String?> _waitForToken() async {
+    var user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      try {
+        user = await FirebaseAuth.instance.authStateChanges().firstWhere((u) => u != null).timeout(authWait);
+      } on TimeoutException {
+        user = null;
+      } catch (_) {
+        user = null;
+      }
+    }
+    if (user == null) return null;
+    try {
+      return await user.getIdToken();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<HttpsCallableResult<T>> call<T>([dynamic parameters]) async {
-    final user = FirebaseAuth.instance.currentUser;
-    final token = user == null ? null : await user.getIdToken();
+    // وضع رؤية حساب الإدارة: التصفح فقط. أي دالة تنفيذية تترفض هنا قبل ما تتبعت للسيرفر.
+    if (!AdminViewModeService.instance.allowsCallable(name)) {
+      throw FirebaseFunctionsException(
+        code: 'failed-precondition',
+        message: AdminViewModeService.blockedMessage,
+        cause: 'أنت في وضع رؤية «${AdminViewModeService.instance.label}»، والتنفيذ متوقف فيه.',
+        fix: 'ارجع للوحة التحكم من شريط وضع الرؤية في أعلى الشاشة، ثم نفّذ العملية من هناك.',
+        technical: 'admin-view-mode blocked POST /api/fn/$name',
+        functionName: name,
+        details: const {'code': 'admin-view-mode'},
+      );
+    }
+    final token = await _waitForToken();
     http.Response response;
     try {
       final base = await _resolveBase();
@@ -151,10 +211,12 @@ class HttpsCallable {
     final error = body['error'];
     if (response.statusCode != 200 || error != null) {
       final map = error is Map ? error : const {};
-      String message = (map['message'] ?? 'internal').toString();
+      String code = (map['code'] ?? 'internal').toString();
+      // رسالة السيرفر بتوصل زي ما هي؛ لو مش موجودة بنقول كده مع رمز الخطأ بدل كلمة إنجليزية عامة.
+      String message = (map['message'] ?? '').toString().trim();
+      if (message.isEmpty) message = 'السيرفر رجّع خطأ بدون رسالة (الرمز: $code)';
       String? cause = (map['cause'] ?? '').toString().isEmpty ? null : map['cause'].toString();
       String? fix = (map['fix'] ?? '').toString().isEmpty ? null : map['fix'].toString();
-      String code = (map['code'] ?? 'internal').toString();
       if (!parsed) {
         // السيرفر رد بصفحة غير JSON: نشرح الحالة حسب رمز HTTP
         final s = response.statusCode;
@@ -191,6 +253,8 @@ class HttpsCallable {
       // «unauthenticated» بدون مستخدم مسجّل (مثل لحظة تسجيل الخروج) ليس عطلًا: لا نعرضه
       final loggedOutNoise = code == 'unauthenticated' && FirebaseAuth.instance.currentUser == null;
       if (!loggedOutNoise && (cause != null || fix != null)) onTechnicalError?.call(ex);
+      // بوابة التحقق قبل أي معالجة تانية: العملية بتتوقف والمستخدم بيتوجّه للتوثيق.
+      if (!loggedOutNoise && verificationGateKind(ex) != null) onVerificationRequired?.call(ex);
       throw ex;
     }
 

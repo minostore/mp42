@@ -58,8 +58,6 @@ class MeetingScreen extends StatelessWidget {
         if (data == null) return const Scaffold(body: Center(child: Text('المحاضرة غير موجودة')));
         final meeting = Meeting.fromMap(requestId, data);
         final time = meeting.meetingTime;
-        final now = DateTime.now();
-        final canJoin = time != null && now.isAfter(time.subtract(const Duration(minutes: 5))) && now.isBefore(time.add(const Duration(hours: 6)));
         return Scaffold(
           appBar: AppBar(title: const Text('المحاضرة المباشرة')),
           body: Center(
@@ -75,10 +73,10 @@ class MeetingScreen extends StatelessWidget {
                   Text(time == null ? 'لم يتم تحديد الموعد' : time.toLocal().toString(), textAlign: TextAlign.center),
                   const SizedBox(height: 24),
                   FilledButton.icon(
-                    // الزر يبقى مفعّلًا دائمًا: لو الدخول غير متاح يظهر السبب بدل الصمت
+                    // الزر مفعّل دائمًا: الجلسة تفتح في أي وقت (مفيش حجب بموعد في التطبيق)
                     onPressed: () => MeetingService().joinFlow(context, meeting),
                     icon: const Icon(Icons.play_arrow),
-                    label: Text(canJoin ? 'دخول المحاضرة' : 'دخول المحاضرة (خارج الموعد)'),
+                    label: const Text('دخول المحاضرة'),
                   ),
                   if (_isParticipant(data)) ...[
                     const SizedBox(height: 12),

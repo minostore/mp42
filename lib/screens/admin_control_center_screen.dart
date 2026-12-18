@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import '../services/admin_service.dart';
+import '../services/owner_profile_service.dart';
 import '../services/r2_worker_service.dart';
 
 class AdminControlCenterScreen extends StatefulWidget {
@@ -21,6 +22,16 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
   final db = FirebaseFirestore.instance;
   final fn = FirebaseFunctions.instanceFor(region: 'us-central1');
   bool uploading = false;
+  /// المالك بس هو اللي بيشوف حسابات الأدمن ويضيف صلاحيات.
+  bool isOwner = false;
+
+  @override
+  void initState() {
+    super.initState();
+    OwnerProfileService.myRole().then((role) {
+      if (mounted) setState(() => isOwner = role?.isOwner == true);
+    });
+  }
 
   Future<void> _ban(String uid) async {
     final reason = TextEditingController();
@@ -198,7 +209,16 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [_meetings(), _courses(), _mufahems(), _users(), _notifications(), _admins(), _sessionRecordings()];
+    final pages = [
+      _meetings(),
+      _courses(),
+      _mufahems(),
+      _users(),
+      _notifications(),
+      if (isOwner) _admins(),
+      _sessionRecordings(),
+    ];
+    final lastIndex = pages.length - 1;
     return Scaffold(
       appBar: AppBar(
         title: const Text('مركز الاعتماد الموحد'),
@@ -215,8 +235,8 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
                 _tab('المفهّمين', 2),
                 _tab('المستخدمون', 3),
                 _tab('الإشعارات', 4),
-                _tab('حسابات الأدمن', 5),
-                _tab('تسجيلات الاستفهام والشكاوى', 6),
+                if (isOwner) _tab('حسابات الأدمن', 5),
+                _tab('تسجيلات الاستفهام والشكاوى', lastIndex),
               ],
             ),
           ),

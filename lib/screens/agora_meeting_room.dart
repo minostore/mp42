@@ -1,5 +1,8 @@
 import '../widgets/copy_error.dart';
 import '../services/session_recorder.dart';
+import '../services/istifham_session_service.dart';
+import '../services/pricing_service.dart';
+import '../services/pip_service.dart';
 import '../services/api_functions.dart';
 import 'package:go_router/go_router.dart';
 import '../widgets/post_session_prompt.dart';
@@ -41,6 +44,10 @@ class AgoraMeetingRoom extends StatefulWidget {
   final Future<void> Function(List<Map<String, dynamic>> messages)? onSaveChat;
   // جلسة استفهام (محاضرة): تُسجَّل تلقائيًا للإدارة، ويُطلب من الطرفين اختيار حفظها
   final String? requestId;
+  /// نهاية الجلسة كما يحسبها السيرفر (sessionEndsAtMs) ووقت السيرفر وقت الدخول،
+  /// عشان العدّاد يتحسب من ساعة السيرفر مش من ساعة الجهاز.
+  final int? sessionEndsAtMs;
+  final int? serverNowMs;
 
   const AgoraMeetingRoom({
     super.key,
@@ -56,6 +63,8 @@ class AgoraMeetingRoom extends StatefulWidget {
     this.record = false,
     this.onSaveChat,
     this.requestId,
+    this.sessionEndsAtMs,
+    this.serverNowMs,
   });
 
   @override
@@ -157,15 +166,96 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
   String? _fileUrl;
   bool _uploading = false;
 
+  // ===== عدّاد مدة الجلسة (ساعة السيرفر) =====
+  Timer? _sessionTick;
+  Timer? _sessionPoll;
+  int? _remainingMs;
+  bool _sessionWarning = false;
+  bool _endedShown = false;
+
   @override
   void initState() {
     super.initState();
+    PipService.allow(true);
     _initialize();
     _watchSession();
+    _startSessionClock();
     if (widget.requestId != null) WidgetsBinding.instance.addPostFrameCallback((_) => _istifhamRecordingNotice());
     if (widget.requestId == null && widget.groupId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _toast('تُسجَّل هذه الجلسة تلقائيًا (فيديو وصوت وسبورة وملفات وشات)'); });
     }
+  }
+
+  /// العدّاد بيتحسب من ساعة السيرفر: بنحفظ الفرق بين serverNow وساعة الجهاز مرة واحدة،
+  /// والباقي بيتناقص كل ثانية. وفي كل دقيقة بنسأل getIstifhamSessionClock عن الحالة الحقيقية.
+  void _startSessionClock() {
+    final endsAt = widget.sessionEndsAtMs;
+    if (endsAt == null) return;
+    final serverNow = widget.serverNowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final offset = serverNow - DateTime.now().millisecondsSinceEpoch;
+    void compute() {
+      final remaining = endsAt - (DateTime.now().millisecondsSinceEpoch + offset);
+      if (!mounted) return;
+      setState(() {
+        _remainingMs = remaining;
+        if (remaining <= 5 * 60 * 1000) _sessionWarning = true;
+      });
+      if (remaining <= 0 && !_endedShown) _onSessionEnded();
+    }
+    compute();
+    _sessionTick = Timer.periodic(const Duration(seconds: 1), (_) => compute());
+    final requestId = widget.requestId;
+    if (requestId != null) {
+      _sessionPoll = Timer.periodic(const Duration(seconds: 60), (_) async {
+        try {
+          final c = await IstifhamSessionService.instance.clock(requestId);
+          if (!mounted) return;
+          if (c.ended) {
+            if (!_endedShown) _onSessionEnded();
+            return;
+          }
+          if (c.remainingMs != null) {
+            setState(() => _remainingMs = c.remainingMs);
+          }
+          if (c.warning && !_sessionWarning) setState(() => _sessionWarning = true);
+        } catch (_) {
+          // فشل شبكة: العدّاد المحلي مكمل، والاستطلاع بيتكرر بعد دقيقة.
+        }
+      });
+    }
+  }
+
+  Future<void> _onSessionEnded() async {
+    if (_endedShown) return;
+    _endedShown = true;
+    _sessionTick?.cancel();
+    _sessionPoll?.cancel();
+    String text = 'انتهت مدة الجلسة.';
+    try {
+      final p = await PricingService.instance.sessionPricing();
+      final t = p.text('durationExpired');
+      if (t.isNotEmpty) text = t;
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('انتهت الجلسة'),
+        content: Text(text),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('خروج'))],
+      ),
+    );
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  String get _remainingLabel {
+    final ms = _remainingMs;
+    if (ms == null) return '';
+    final total = ms <= 0 ? 0 : (ms / 1000).round();
+    final m = (total ~/ 60).toString().padLeft(2, '0');
+    final sec = (total % 60).toString().padLeft(2, '0');
+    return '$m:$sec';
   }
 
   bool _recStarted = false;
@@ -1023,12 +1113,15 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
 
   @override
   void dispose() {
+    _sessionTick?.cancel();
+    _sessionPoll?.cancel();
     _sessionSub?.cancel();
     _flushTimer?.cancel();
     _recWatch?.cancel();
     if (SessionRecorder.hasSession) unawaited(SessionRecorder.stopAndUpload());
     _chatC.dispose();
     _chatScroll.dispose();
+    PipService.allow(false);
     final engine = _engine;
     if (engine != null) {
       _pendingRelease = _releaseEngine(engine, _sharingScreen);
@@ -1040,7 +1133,14 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
   @override
   Widget build(BuildContext context) {
     final engine = _engine;
-    return Scaffold(
+    // زر الرجوع أثناء الجلسة: يحوّل الجلسة لنافذة مصغرة بدل الخروج (الخروج بزر إنهاء المكالمة)
+    return PopScope(
+      canPop: false,
+      onPopInvoked: (didPop) async {
+        if (didPop) return;
+        if (!await PipService.enter()) _toast('للخروج من الجلسة اضغط زر الإنهاء');
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFF101318),
       body: SafeArea(
         child: Stack(
@@ -1069,10 +1169,36 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
                     const Icon(Icons.lock, size: 14, color: Colors.white70),
                     const SizedBox(width: 6),
                     Text(_joined ? 'متصل • ${_remoteUsers.length + 1} مشارك' : 'جارٍ الاتصال...', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                    const Spacer(),
+                    if (_remainingMs != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: _sessionWarning ? const Color(0xCCB91C1C) : const Color(0x66000000),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.timer_outlined, size: 13, color: Colors.white),
+                          const SizedBox(width: 4),
+                          Text(_remainingLabel, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+                        ]),
+                      ),
                   ],
                 ),
               ),
             ),
+            if (_sessionWarning && !_endedShown)
+              Positioned(
+                top: 46, left: 16, right: 16,
+                child: Material(
+                  color: const Color(0xCCB91C1C),
+                  borderRadius: BorderRadius.circular(10),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: Text('تنتهي الجلسة بعد خمس دقائق.', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700), textAlign: TextAlign.center),
+                  ),
+                ),
+              ),
             // معاينة الكاميرا الشخصية
             if (engine != null && !_cameraOff && !_sharingScreen)
               Positioned(
@@ -1112,6 +1238,7 @@ class _AgoraMeetingRoomState extends State<AgoraMeetingRoom> {
           ],
         ),
       ),
+    ),
     );
   }
 

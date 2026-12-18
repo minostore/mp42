@@ -7,6 +7,7 @@ import 'api_functions.dart';
 import 'agora_token_service.dart';
 import 'firestore_service.dart';
 import '../models/meeting.dart';
+import 'istifham_session_service.dart';
 import 'error_center.dart';
 import '../screens/agora_meeting_room.dart';
 
@@ -27,25 +28,6 @@ class MeetingService {
   static const String _where = 'دخول المحاضرة';
 
   // ───────────────────────── أدوات مساعدة ─────────────────────────
-
-  static String _two(int n) => n.toString().padLeft(2, '0');
-
-  static String _fmt(DateTime d) {
-    final l = d.toLocal();
-    return '${l.year}/${_two(l.month)}/${_two(l.day)}  ${_two(l.hour)}:${_two(l.minute)}';
-  }
-
-  static String _dur(Duration d) {
-    final days = d.inDays;
-    final hours = d.inHours % 24;
-    final mins = d.inMinutes % 60;
-    final parts = <String>[
-      if (days > 0) '$days يوم',
-      if (hours > 0) '$hours ساعة',
-      if (mins > 0 || (days == 0 && hours == 0)) '$mins دقيقة',
-    ];
-    return parts.join(' و ');
-  }
 
   /// يشيل بطاقات ErrorCenter التي ظهرت أثناء هذه العملية، لأن نافذة الخطأ تعرض نفس السبب.
   static void _dropCardsSince(Set<String> before) {
@@ -129,6 +111,43 @@ class MeetingService {
 
   // ───────────────────────── خطوات التحقق ─────────────────────────
 
+  /// دخول الجلسة: لو السيرفر طلب إقرار التسجيل بنعرض النص الجاهز ونبعت الموافقة
+  /// (consentIstifhamSession) وبعدها نعيد المحاولة مرة واحدة.
+  Future<SessionJoin?> _joinWithConsent(BuildContext context, String requestId) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await IstifhamSessionService.instance.joinToken(requestId);
+      } on FirebaseFunctionsException catch (e) {
+        final d = e.details is Map ? Map<String, dynamic>.from(e.details as Map) : const <String, dynamic>{};
+        if ((d['code'] ?? '').toString() != 'session_consent_required') rethrow;
+        final text = (d['consentText'] ?? '').toString().trim();
+        final button = (d['consentButton'] ?? 'أوافق وأبدأ الجلسة').toString().trim();
+        final agreed = await _showConsentDialog(context, text: text, button: button);
+        if (agreed != true) return null;
+        await IstifhamSessionService.instance.agreeConsent(requestId);
+      }
+    }
+    throw FirebaseFunctionsException(code: 'failed-precondition', message: 'الجلسة تحتاج إقرار الطرفين قبل البدء.');
+  }
+
+  /// نافذة إقرار التسجيل: النص والزر من السيرفر بالحرف.
+  Future<bool?> _showConsentDialog(BuildContext context, {required String text, required String button}) {
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إقرار التسجيل'),
+        content: SingleChildScrollView(
+          child: Text(text.isEmpty ? 'تسجل هذه الجلسة تلقائيا لأغراض مراجعة الشكاوى.' : text, style: const TextStyle(height: 1.7, fontSize: 13)),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(button)),
+        ],
+      ),
+    );
+  }
+
   AppError _err(String title, String cause, String fix, {String tech = '', String? where}) =>
       AppError(title: title, cause: cause, fix: fix, technical: tech, where: where ?? _where);
 
@@ -194,52 +213,42 @@ class MeetingService {
           'أكمل الدفع أو انتظر تأكيده، ثم أعد المحاولة.', tech: 'status=${meeting.status}');
     }
 
-    // 4) الموعد
-    status.value = 'جارٍ التحقق من موعد المحاضرة...';
-    final t = meeting.meetingTime;
-    if (t == null) {
-      return _err('موعد المحاضرة غير محدد',
-          'الحقل meetingTime غير موجود أو بصيغة لا يفهمها التطبيق في istifhams/${meeting.id}.',
-          'حدّد موعد المحاضرة من لوحة الأدمن/المُفهّم ثم أعد المحاولة.', tech: 'meetingTime=${data['meetingTime']} (${data['meetingTime'].runtimeType})');
-    }
-    final now = DateTime.now();
-    final opensAt = t.subtract(const Duration(minutes: 5));
-    final closesAt = t.add(const Duration(hours: 6));
-    if (!isAdmin && now.isBefore(opensAt)) {
-      return _err('لم يحن موعد المحاضرة بعد',
-          'موعدها ${_fmt(t)} والدخول يفتح قبله بـ 5 دقائق فقط. المتبقي على فتح الدخول: ${_dur(opensAt.difference(now))}.',
-          'ادخل بعد ${_fmt(opensAt)}. لو الوقت عندك غلط اضبط التاريخ والوقت على تلقائي.',
-          tech: 'now=${now.toIso8601String()} opensAt=${opensAt.toIso8601String()}');
-    }
-    if (!isAdmin && now.isAfter(closesAt)) {
-      return _err('انتهت مدة الدخول للمحاضرة',
-          'موعدها كان ${_fmt(t)} وقد مرّ أكثر من 6 ساعات (مرّ ${_dur(now.difference(t))}).',
-          'اطلب تحديد موعد جديد. لو الوقت عندك غلط اضبط التاريخ والوقت على تلقائي.',
-          tech: 'now=${now.toIso8601String()} closesAt=${closesAt.toIso8601String()}');
-    }
+    // 4) الموعد: مفيش أي حجب من التطبيق — الجلسة تفتح في أي وقت يضغط فيه المستخدم،
+    //    والسيرفر هو اللي يقرر (بقى يفتحها برضه من غير شرط وقت).
 
     // 5) طلب Agora RTC Token من الخادم (لا يُرسل App Certificate إلى التطبيق).
     status.value = 'جارٍ تجهيز اتصال Agora...';
-    dynamic resp;
+    SessionJoin? join;
     try {
-      resp = await AgoraTokenService.meetingToken(meeting.id);
+      join = await _joinWithConsent(context, meeting.id);
+    } on FirebaseFunctionsException catch (e) {
+      final d = e.details is Map ? Map<String, dynamic>.from(e.details as Map) : const <String, dynamic>{};
+      final code = (d['code'] ?? '').toString();
+      final msg = (e.message ?? '').trim();
+      if (code == 'session_duration_ended') {
+        return _err('انتهت مدة الجلسة', msg.isEmpty ? 'انتهت مدة الجلسة.' : msg, 'الجلسة بتقف عند نهاية المدة المتفق عليها. اعمل طلب جديد لو محتاج وقت إضافي.');
+      }
+      if (e.code == 'permission-denied') {
+        return _err('هذه الجلسة لشخصين فقط', msg.isEmpty ? 'هذه الجلسة لشخصين فقط.' : msg, 'ادخل بالحساب المسجّل في الجلسة (المستفهم أو المفهم).');
+      }
+      return ErrorCenter.explain(e, where: 'توكن الاجتماع (Agora)');
     } catch (e, st) {
       return ErrorCenter.explain(e, where: 'توكن الاجتماع (Agora)', stack: st);
     }
+    // المستخدم رفض إقرار التسجيل: مفيش رسالة خطأ، الجلسة ما بتفتحش.
+    if (join == null) return null;
 
-    final map = resp is Map ? resp : const {};
-    final appId = (map['appId'] ?? '').toString().trim();
-    final channel = (map['channel'] ?? '').toString().trim();
-    final token = (map['token'] ?? '').toString().trim();
-    final uidValue = map['uid'];
-    final int agoraUid = uidValue is num ? uidValue.toInt() : int.tryParse('$uidValue') ?? 0;
+    final appId = join.appId;
+    final channel = join.channel;
+    final token = join.token;
+    final int agoraUid = join.uid;
 
     if (appId.isEmpty || channel.isEmpty || token.isEmpty || agoraUid <= 0) {
       return _err(
         'بيانات Agora غير مكتملة',
         'الخادم لم يُرجع appId أو channel أو token أو uid صالحًا.',
         'أضف AGORA_APP_ID وAGORA_APP_CERTIFICATE إلى بيئة Firebase Functions ثم أعد نشر الدوال.',
-        tech: 'responseKeys=${map is Map ? map.keys.toList() : resp.runtimeType}',
+        tech: 'responseKeys=${join.raw.keys.toList()}',
         where: 'توكن الاجتماع (Agora)',
       );
     }
@@ -257,6 +266,8 @@ class MeetingService {
             displayName: name.isEmpty ? 'مستخدم' : name,
             moderator: moderator,
             requestId: meeting.id,
+            sessionEndsAtMs: join!.sessionEndsAtMs,
+            serverNowMs: join.serverNowMs,
           ),
         ),
       );

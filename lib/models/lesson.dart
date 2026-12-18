@@ -13,6 +13,9 @@ class Lesson {
   /// مفتاح الفيديو في Cloudflare R2 (إن وُجد).
   final String r2Key;
 
+  /// ترجمة الفيديو مفعّلة من لوحة الأدمن (captionsWebvtt يجلبها من R2).
+  final bool captionsEnabled;
+
   Lesson({
     required this.id,
     required this.courseId,
@@ -22,6 +25,7 @@ class Lesson {
     required this.isPreview,
     required this.storagePath,
     this.r2Key = '',
+    this.captionsEnabled = false,
   });
 
   static int _toInt(dynamic value) {
@@ -66,6 +70,8 @@ class Lesson {
       // الموقع الجديد يخزن storagePath
       storagePath: (map['storagePath'] ?? '').toString(),
       r2Key: (map['r2Key'] ?? '').toString(),
+
+      captionsEnabled: _toBool(map['captionsEnabled']),
     );
   }
 

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'dart:convert';
+import 'admin_view_mode.dart';
 import 'api_functions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,7 +26,9 @@ class FirestoreService {
 
     return query.snapshots().map(
           (snapshot) {
+            // «جميع الكورسات»: المنشور والمعتمد من الأدمن فقط
             final courses = snapshot.docs
+                .where((doc) => doc.data()['status'] == 'published' && doc.data()['isPublished'] != false)
                 .map(
                   (doc) => Course.fromMap(
                     doc.id,
@@ -52,7 +55,10 @@ class FirestoreService {
       query = query.where('category', isEqualTo: category);
     }
     final snapshot = await query.get();
-    final courses = snapshot.docs.map((doc) => Course.fromMap(doc.id, doc.data())).toList();
+    final courses = snapshot.docs
+        .where((doc) => doc.data()['status'] == 'published' && doc.data()['isPublished'] != false)
+        .map((doc) => Course.fromMap(doc.id, doc.data()))
+        .toList();
     courses.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     return courses;
   }
@@ -182,6 +188,7 @@ class FirestoreService {
     String? photoUrl,
     String? mode,
   }) async {
+    AdminViewModeService.instance.assertExecution(detail: 'updateUserProfile');
     final data = <String, dynamic>{
       if (name != null && name.trim().isNotEmpty) ...{'name': name.trim(), 'fullName': name.trim()},
       if (photoUrl != null) 'photoUrl': photoUrl,
@@ -200,10 +207,12 @@ class FirestoreService {
     required double price,
     String thumbnailUrl = '',
   }) async {
+    AdminViewModeService.instance.assertExecution(detail: 'createPendingCourse');
     final ref = await _db.collection('courses').add({
       'title': title.trim(),
       'description': description.trim(),
       'instructorName': instructorName.trim(),
+      'instructorId': uid,
       'instructorUid': uid,
       'ownerUid': uid,
       'createdBy': uid,
@@ -338,6 +347,7 @@ class FirestoreService {
     String courseId,
     bool isFavorite,
   ) async {
+    AdminViewModeService.instance.assertExecution(detail: 'setFavorite');
     final ref = _db
         .collection('users')
         .doc(uid)
@@ -370,19 +380,6 @@ class FirestoreService {
         .snapshots();
   }
 
-  Future<void> markNotificationRead(
-    String uid,
-    String notificationId,
-  ) async {
-    await _db
-        .collection('users')
-        .doc(uid)
-        .collection('notifications')
-        .doc(notificationId)
-        .update({
-      'read': true,
-    });
-  }
 
   Future<Map<String, dynamic>> getRemoteSettings() async {
     final doc = await _db.collection('settings').doc('app').get();

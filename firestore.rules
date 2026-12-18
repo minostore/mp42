@@ -104,6 +104,7 @@ service cloud.firestore {
 
     match /users/{userId}/notifications/{notificationId} {
       allow read, update: if isOwner(userId) || isAdmin();
+      allow delete: if isOwner(userId) || isAdmin();
       allow create: if isAdmin();
     }
 

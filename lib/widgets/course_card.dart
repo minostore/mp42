@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import 'rating_inline.dart';
 import 'smart_image.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../models/course.dart';
@@ -44,9 +46,7 @@ class CourseCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      const Icon(Icons.star, color: AppColors.gold, size: 13),
-                      const SizedBox(width: 3),
-                      Text('${course.rating}', style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
+                      RatingInline(rating: course.rating, count: course.ratingCount, iconSize: 13),
                       const SizedBox(width: 6),
                       Text('· ${course.studentsCount} طالب', style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
                     ],

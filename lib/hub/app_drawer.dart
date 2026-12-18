@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../services/admin_view_mode.dart';
 import '../theme/app_theme.dart';
 import 'hub_common.dart';
 
@@ -26,10 +27,11 @@ class AppDrawer extends StatelessWidget {
           onTap: () => go(route),
         );
 
-    Widget web(IconData icon, String label, String path) => ListTile(
+    Widget web(IconData icon, String label, String path, {String? subtitle}) => ListTile(
           dense: true,
           leading: Icon(icon, color: AppColors.muted),
           title: Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+          subtitle: subtitle == null ? null : Text(subtitle, style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
           onTap: () {
             Navigator.pop(context);
             openWebPage(context, path);
@@ -56,7 +58,8 @@ class AppDrawer extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(user?.displayName?.isNotEmpty == true ? user!.displayName! : (user?.email ?? ''), style: const TextStyle(color: AppColors.ink)),
                   const SizedBox(height: 10),
-                  if (uid != null)
+                  // في وضع رؤية الإدارة مفيش تبديل حقيقي للوضع: الرؤية نفسها بتحدد الدور المعروض.
+                  if (uid != null && !AdminViewModeService.instance.isActive)
                     OutlinedButton.icon(
                       onPressed: () async {
                         try {
@@ -72,19 +75,24 @@ class AppDrawer extends StatelessWidget {
               ),
               // أعلى «المزيد»: حسابي ثم المحفظة مباشرة تحته
               item(Icons.person_outline, 'حسابي', '/account'),
-              web(Icons.account_balance_wallet_outlined, 'المحفظة', '/wallet'),
+              web(Icons.account_balance_wallet_outlined, 'المحفظة', '/wallet', subtitle: 'الشحن والسحب على صفحة الويب'),
               item(Icons.groups_outlined, 'المجموعات', '/groups'),
               item(Icons.favorite_border, 'المفضلة', '/favorites'),
+              item(Icons.download_for_offline_outlined, 'التحميلات', '/downloads'),
+              item(Icons.workspace_premium_outlined, 'شهاداتي', '/certificates'),
               item(Icons.notifications_none, 'الإشعارات', '/notifications'),
+              if (isMufhem) item(Icons.video_library_outlined, 'أعمالي', '/portfolio/mine'),
               if (isMufhem) item(Icons.bolt, 'عروضي', '/offers/mine'),
+              item(Icons.help_outline, 'استفهاماتي', '/requests/mine'),
               heading('المساعدة والمعلومات'),
               web(Icons.menu_book_outlined, 'الدليل الإرشادي', '/guide'),
+              item(Icons.support_agent, 'خدمة العملاء', '/support-chat'),
               web(Icons.help_outline, 'الأسئلة الشائعة', '/support'),
               web(Icons.support_agent, 'الدعم الفني', '/contact-us'),
               web(Icons.info_outline, 'عن فهمت', '/about'),
               web(Icons.verified_user_outlined, 'ضمان الحقوق', '/guarantees'),
               web(Icons.gavel, 'شروط الاستخدام', '/terms'),
-              web(Icons.privacy_tip_outlined, 'سياسة الخصوصية', '/privacy-policy'),
+              web(Icons.privacy_tip_outlined, 'سياسة الخصوصية', '/privacy'),
               web(Icons.currency_exchange, 'سياسة الاسترجاع', '/refund-policy'),
               web(Icons.work_outline, 'الوظائف', '/jobs'),
               const SizedBox(height: 20),

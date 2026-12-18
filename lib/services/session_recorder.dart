@@ -82,6 +82,27 @@ class SessionRecorder {
     await _savePending(list);
   }
 
+  /// يحذف محليًا تسجيلات الانتظار الأقدم من [maxAge] (مع ملفاتها) — يستدعيه StorageJanitor.
+  /// لا يمس تسجيلًا جاريًا الآن. عدد العناصر المحذوفة يُرجَع.
+  static Future<int> pruneStale(Duration maxAge) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final list = await _loadPending();
+    final keep = <Map<String, dynamic>>[];
+    var removed = 0;
+    for (final it in list) {
+      final isActive = _active != null && _active!['id'] == it['id'];
+      final started = (it['startedMs'] is num) ? (it['startedMs'] as num).toInt() : 0;
+      if (!isActive && started > 0 && now - started > maxAge.inMilliseconds) {
+        await _removeFiles(it);
+        removed++;
+      } else {
+        keep.add(it);
+      }
+    }
+    if (removed > 0) await _savePending(keep);
+    return removed;
+  }
+
   static Map<String, dynamic> _payload(Map<String, dynamic> m) => {
         'kind': m['kind'],
         if ((m['groupId'] ?? '').toString().isNotEmpty) 'groupId': m['groupId'],

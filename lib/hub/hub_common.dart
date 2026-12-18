@@ -1,4 +1,8 @@
+import 'dart:async';
+
+import '../services/admin_view_mode.dart';
 import '../services/api_functions.dart';
+import '../services/role_cache.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -7,10 +11,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
 
 /// نفس دومين منصة الويب. الصفحات التي تحتاج دفع (الدفع/المحفظة) تُفتح هناك فقط.
-const String kWebBase = 'https://fahemt.online';
+const String kWebBase = 'https://www.fahemt.online';
 
 Future<void> openWebPage(BuildContext context, String path, {bool inApp = true}) async {
-  final uri = Uri.parse('$kWebBase$path');
+  // app=1 يعرّف الموقع إن الفتحة جاية من التطبيق (تسجيل الدخول/الرجوع للتطبيق).
+  final base = Uri.parse('$kWebBase$path');
+  final uri = base.replace(queryParameters: <String, String>{...base.queryParameters, 'app': '1'});
   final ok = await launchUrl(uri, mode: inApp ? LaunchMode.inAppBrowserView : LaunchMode.externalApplication);
   if (!ok && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح الصفحة')));
@@ -111,22 +117,73 @@ class EmptyHint extends StatelessWidget {
 }
 
 /// دور الحساب في المنصة: users/{uid}.role  ->  mufhem | mustafhem
-Stream<String> watchWebRole(String uid) => FirebaseFirestore.instance
-    .collection('users')
-    .doc(uid)
-    .snapshots()
-    .map((d) {
-      final m = d.data() ?? const <String, dynamic>{};
-      // role هو المرجع (التحويل بين الوضعين يكتبه)، وللحسابات القديمة بلا role نقرأ mode/accountType
-      final r = (m['role'] ?? '').toString();
-      if (r == 'mufhem' || r == 'mustafhem' || r == 'admin') return r;
-      if (m['mode'] == 'mofahhem' || m['accountType'] == 'mofahhem') return 'mufhem';
-      return 'mustafhem';
-    });
+/// في وضع رؤية حساب الإدارة بيتم استبدال الدور بالدور المعروض للرؤية (مفهم/مستفهم).
+///
+/// الدور المحفوظ على الجهاز (`RoleCache`) هو نقطة البداية: بيظهر فورًا قبل ما
+/// مستند المستخدم يوصل، وبيفضل هو المعروض لو القراءة فشلت. قبل كده كان الافتراضي
+/// «مستفهم»، فأي تعطيل في القراءة (شبكة/صلاحيات/أول فتح) كان بيقلب الحساب لمستفهم
+/// ويخفي المجموعات و«عروضي» لحد ما القراءة تنجح.
+Stream<String> watchWebRole(String uid) {
+  final svc = AdminViewModeService.instance;
+  final users = FirebaseFirestore.instance.collection('users').doc(uid).snapshots();
+  late StreamController<String> ctrl;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? userSub;
+  String last = '';
+  void emit() {
+    if (ctrl.isClosed) return;
+    final v = svc.isActive ? svc.role : last;
+    if (v.isEmpty) return; // مفيش دور معروف لسه: منعرضش دور غلط
+    ctrl.add(v);
+  }
+
+  ctrl = StreamController<String>(
+    onListen: () {
+      RoleCache.instance.read(uid).then((cached) {
+        if (cached == null || cached.isEmpty || last.isNotEmpty) return;
+        last = cached;
+        emit();
+      });
+      userSub = users.listen(
+        (d) {
+          if (!d.exists) {
+            emit(); // مستند مش موجود: منلمسش الدور المعروف
+            return;
+          }
+          final r = _webRoleOf(d.data() ?? const <String, dynamic>{});
+          last = r;
+          RoleCache.instance.write(uid, r);
+          emit();
+        },
+        onError: (Object _) {
+          // فشل قراءة (صلاحيات/شبكة): منمسحش الدور المعروف ومنعرضش «مستفهم» غلط.
+          emit();
+        },
+        cancelOnError: false,
+      );
+      svc.addListener(emit);
+    },
+    onCancel: () {
+      userSub?.cancel();
+      svc.removeListener(emit);
+    },
+  );
+  return ctrl.stream;
+}
+
+String _webRoleOf(Map<String, dynamic> m) {
+  // role هو المرجع (التحويل بين الوضعين يكتبه)، وللحسابات القديمة بلا role نقرأ mode/accountType
+  final r = (m['role'] ?? '').toString();
+  if (r == 'mufhem' || r == 'mustafhem' || r == 'admin') return r;
+  if (m['mode'] == 'mofahhem' || m['accountType'] == 'mofahhem') return 'mufhem';
+  return 'mustafhem';
+}
 
 /// تحويل الحساب بين مُفهم ومُستفهم: عبر السيرفر ليُحدَّث role وmode وaccountType معًا (متزامنة).
+/// الدور الجديد بيتحفظ محليًا فورًا كمان، عشان التطبيق يفتح عليه حتى لو قراءة
+/// مستند المستخدم اتأخرت أو فشلت في المرة الجاية.
 Future<void> setWebRole(String uid, String role) async {
   await FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable('switchAccountMode').call<Map<String, dynamic>>({'role': role});
+  await RoleCache.instance.write(uid, role);
 }
 
 /// اختيار تاريخ ووقت.
