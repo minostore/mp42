@@ -1,4 +1,5 @@
 import 'screens/verify_phone_screen.dart';
+import 'screens/hub_tabs.dart';
 import 'screens/my_works_screen.dart';
 import 'screens/certificates_screen.dart';
 import 'screens/delete_account_screen.dart';
@@ -127,6 +128,8 @@ GoRouter buildRouter() {
       GoRoute(path: '/portfolio/mine', builder: (context, state) => const MyWorksScreen()),
       GoRoute(path: '/portfolio/:id/edit', builder: (context, state) => AddWorkScreen(editId: state.pathParameters['id']!)),
       GoRoute(path: '/portfolio/:id', builder: (context, state) => PortfolioDetailScreen(workId: state.pathParameters['id']!)),
+      // «كورساتي»: شاشة الكورسات (أنشأتها / اشتريتها / الجميع) كمسار مستقل للإشعارات.
+      GoRoute(path: '/my-courses', builder: (context, state) => const CoursesHubTab()),
       GoRoute(path: '/groups', builder: (context, state) => const GroupsTab()),
       GoRoute(path: '/account', builder: (context, state) => Scaffold(appBar: AppBar(title: const Text('حسابي')), body: const AccountTab())),
       GoRoute(path: '/favorites', builder: (context, state) => const FavoritesTab()),
